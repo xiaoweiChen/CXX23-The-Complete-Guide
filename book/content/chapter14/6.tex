@@ -1,0 +1,565 @@
+% 原文标题: 14.6 Views That Split Ranges
+
+本节讨论 C++23 引入的、把范围拆分为多个子视图的所有视图。
+
+\mySubsubsection{14.6.1}{chunk 视图}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{属性} & \textbf{说明} \\
+\midrule
+\endfirsthead
+\endhead
+适配器 & \code{std::views::chunk()} \\
+类型 & \code{std::ranges::chunk\_view<>} \\
+内容 & 拆分为 num 个元素的多个视图 \\
+元素类型 & 值 \\
+要求 & 至少为输入范围 \\
+类别 & 与传入范围相同,至多为随机访问 \\
+是否具有大小 & 作用于具有大小的范围时 \\
+是否为公共范围 & 作用于既是公共范围、又具有大小,或纯输入/前向范围时 \\
+是否为借用范围 & 作用于借用范围时 \\
+缓存 & 无 \\
+可否 const 迭代 & 总是 \\
+const 传播 & 从不(但元素不是左值) \\
+\bottomrule
+\end{longtable}
+
+chunk 视图把一个范围拆分为 num 个元素的多个视图。最后一个视图可能少于 num 个元素,因为它引用剩余元素(如果有)。
+
+例如:
+
+\filename{ranges/chunkview.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::vector<std::string> coll{"tic", "tac", "toe", "42", "end"};
+  std::println("{}\n", coll);
+
+  for (auto rg : std::views::chunk(coll, 2)) {
+    std::println("{} ", rg);
+  }
+  std::println("");
+
+  for (auto rg : coll | std::views::chunk(3)) {
+    std::println("{} ", rg);
+  }
+  std::println("");
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+["tic", "tac", "toe", "42", "end"]
+
+["tic", "tac"]
+["toe", "42"]
+["end"]
+
+["tic", "tac", "toe"]
+["42", "end"]
+\end{shell}
+
+只要底层范围是元素可变的左值(不是临时对象或用 \inlcpp{std::move()} 标记的对象),就可以修改其被引用元素。
+
+\mySamllsection{chunk 视图的类型}
+
+chunk 视图可以、通常也应当用范围适配器创建:
+
+\begin{cpp}
+std::views::chunk(rg, num)
+rg | std::views::chunk(num)
+\end{cpp}
+
+与视图的惯例一致,chunk 视图在内部把传入范围保存为视图(借助 \inlcpp{std::views::all()}):
+
+\begin{itemize}
+\item
+对传入的视图直接引用。
+
+\item
+对容器和其他非视图范围,间接引用:左值用 ref\_view,右值用 owning\_view。
+\end{itemize}
+
+例如:
+
+\begin{cpp}
+std::vector<std::string> vec;
+...
+std::views::chunk(vec, 3)                              // chunk view of ref views to vector
+std::views::chunk(std::move(vec), 3)                   // chunk view of owning views to vector
+std::views::chunk(std::views::iota(1,9), 3)            // chunk view to iota view
+\end{cpp}
+
+因此,只要传入范围有效,chunk 视图就有效(除非传入临时容器,此时容器被移入一个 owning 视图)。
+
+视图的类型是 \inlcpp{std::ranges::chunk_view<>},模板形参是底层视图的类型。
+
+也可以不用范围适配器直接初始化 chunk 视图:
+
+\begin{cpp}
+std::vector<std::string> vec;
+...
+std::ranges::chunk_view v{vec, 3};
+\end{cpp}
+
+\mySamllsection{使用 chunk 视图修改元素}
+
+chunk 视图是会遇到引用元素问题的视图之一:只要底层范围元素可变,你总能修改 chunk 视图引用的元素;即使不用 const 或引用声明元素也是如此。
+
+考虑下面的示例:
+
+\filename{ranges/chunkconst.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::vector<std::string> coll{"tic", "tac", "toe", "42", "end"};
+  std::println("{}", coll);
+
+  // split into sub-views of 2 elements (last may have less):
+  const auto cv = coll | std::views::chunk(2);                   // const not propagated
+
+  for (const auto& sub : cv) {                                   // const not propagated
+    // modify first element of each subview:
+    std::println("- process {}", sub);
+    sub.front() += '*';           // OOPS: compiles and modifies elements of coll
+  }
+  std::println("{}\n", coll);
+}
+\end{cpp}
+
+在视图中使用这些元素时,两次 const 用法都没有让 \inlcpp{coll} 中的元素变为 const。程序输出如下:
+
+\begin{shell}
+["tic", "tac", "toe", "42", "end"]
+- process ["tic", "tac"]
+- process ["toe", "42"]
+- process ["end"]
+["tic*", "tac", "toe*", "42", "end*"]
+\end{shell}
+
+要避免意外修改元素,应使用 as\_const 视图:
+
+\begin{cpp}
+for (auto sub : coll | std::views::chunk(2) | std::views::as_const) {
+  sub.front() += "*";           // ERROR (good)
+}
+\end{cpp}
+
+\mySamllsection{chunk 视图的特殊特征}
+
+chunk 视图提供自己的迭代器,类别与底层范围相同。
+
+chunk 视图的子视图通常是底层范围迭代器/哨兵类型的 subrange 视图,或 subrange 视图的 take 视图:
+
+\begin{cpp}
+std::vector<int> coll;
+auto v = coll | std::views::chunk(3);
+auto sub = v.front();
+// subrange on iterator/sentinel:
+static_assert(std::same_as<decltype(sub),
+  std::ranges::subrange<std::ranges::iterator_t<decltype(coll)>,
+                        std::ranges::sentinel_t<decltype(coll)>>
+>);
+
+auto iov = std::views::iota(1);
+auto v = iov | std::views::chunk(3);
+auto sub = v.front();
+// take_view on subrange on iterator/sentinel:
+static_assert(std::same_as<decltype(sub),
+  std::ranges::take_view<
+    std::ranges::subrange<std::ranges::iterator_t<decltype(iov)>,
+                          std::ranges::sentinel_t<decltype(iov)>>>
+>);
+\end{cpp}
+
+其迭代器和 API 反映底层范围的迭代器和 API。纯输入范围上内部只使用原生迭代器。
+
+注意,只有底层范围是公共范围,并且要么具有大小、要么不是双向范围(纯输入或前向范围)时,chunk 视图才是公共范围。为协调类型,可能需要使用 common 视图。
+
+\mySamllsection{chunk 视图的接口}
+
+表 14.10 列出了 chunk 视图的 API。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+chunk\_view v\{rg, n\} & 引用范围 rg 中每隔 n 个元素的 chunk\_view \\
+v.begin() & 返回 begin 迭代器 \\
+v.end() & 返回哨兵(end 迭代器) \\
+v.cbegin() & 返回常量 begin 迭代器 \\
+v.cend() & 返回常量哨兵(end 迭代器) \\
+v.empty() & 返回 v 是否为空(范围支持时可用) \\
+if (v) & 若非空则为 true(\inlcpp{empty()} 已定义时可用) \\
+v.size() & 返回元素个数(引用具有大小的范围时可用) \\
+v.front() & 返回第一个元素(前向迭代时可用) \\
+v.back() & 返回最后一个元素(双向且为公共范围时可用) \\
+v[idx] & 返回第 idx 个元素(随机访问时可用) \\
+v.base() & 返回对 v 所引用或持有范围的引用 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 14.10 类 \code{std::ranges::chunk\_view<>} 的操作
+\end{center}
+
+\mySubsubsection{14.6.2}{chunk\_by 视图}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{属性} & \textbf{说明} \\
+\midrule
+\endfirsthead
+\endhead
+适配器 & \code{std::views::chunk\_by()} \\
+类型 & \code{std::ranges::chunk\_by\_view<>} \\
+内容 & 按满足谓词的元素序列拆分为多个视图 \\
+元素类型 & 值 \\
+要求 & 至少为前向范围 \\
+类别 & 与传入范围相同,至多为双向 \\
+是否具有大小 & 作用于具有大小的范围时 \\
+是否为公共范围 & 作用于既是公共范围、又具有大小,或纯输入/前向范围时 \\
+是否为借用范围 & 作用于借用前向范围时 \\
+缓存 & 总是缓存 \inlcpp{begin()} \\
+可否 const 迭代 & 否 \\
+const 传播 & 总是 \\
+\bottomrule
+\end{longtable}
+
+chunk\_by 视图把一个范围拆分为多个连续元素的视图:相邻元素与其后继元素之间满足谓词。这样就可以把具有相同特征、或下一个元素打破某些特征的元素分组。
+
+例如:
+
+\filename{ranges/chunkbyview.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <functional>
+#include <cmath>
+#include <ranges>
+
+int main()
+{
+  std::vector coll{47, 11, 0, 8, 16, 10, 11};
+  std::println("{}\n", coll);
+
+  for (auto rg : std::views::chunk_by(coll, std::less{})) {
+    std::println("{} ", rg);
+  }
+  std::println("");
+
+  auto allEvenOrOdd = [] (auto x, auto y) {
+    return std::abs(x % 2) == std::abs(y % 2);
+  };
+  for (auto rg : coll | std::views::chunk_by(allEvenOrOdd)) {
+    std::println("{} ", rg);
+  }
+  std::println("");
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+[47, 11, 0, 8, 16, 10, 11]
+
+[47]
+[11]
+[0, 8, 16]
+[10, 11]
+
+[47, 11]
+[0, 8, 16, 10]
+[11]
+\end{shell}
+
+第一个循环中,谓词保证只得到元素值递增的子序列。一旦新元素不大于等于前一个元素,就开始一个新的子序列。
+
+第二个循环中,谓词保证只得到要么全为偶数、要么全为奇数的元素。这展示了如何用 chunk\_by 视图把具有相应特征的元素分组。
+
+只要底层范围是元素可变的左值,就可以修改其被引用元素。
+
+\mySamllsection{chunk\_by 视图的类型}
+
+chunk\_by 视图可以、通常也应当用范围适配器创建:
+
+\begin{cpp}
+std::views::chunk_by(rg, pred)
+rg | std::views::chunk_by(pred)
+\end{cpp}
+
+与视图的惯例一致,chunk 视图在内部把传入范围保存为视图(借助 \inlcpp{std::views::all()}):
+
+\begin{itemize}
+\item
+对传入的视图直接引用。
+
+\item
+对容器和其他非视图范围,间接引用:左值用 ref\_view,右值用 owning\_view。
+\end{itemize}
+
+例如:
+
+\begin{cpp}
+std::list<std::string> lst;
+...
+std::views::chunk_by(lst, std::less{})                       // chunk_by view of ref view to list
+std::views::chunk_by(std::move(lst), std::less{}) // chunk_by view of owning view to list
+std::views::chunk_by(std::views::iota(1,9), std::less{}) // chunk_by view to iota view
+\end{cpp}
+
+因此,只要传入范围有效,chunk\_by 视图就有效(除非传入临时容器,此时容器被移入一个 owning 视图)。
+
+视图的类型是 \inlcpp{std::ranges::chunk_by_view<>},第一个模板形参是底层视图的类型,第二个模板形参是谓词的类型。
+
+也可以不用范围适配器直接初始化 chunk\_by 视图:
+
+\begin{cpp}
+std::vector<std::string> vec;
+...
+std::ranges::chunk_by_view v{vec, std::less{}};
+\end{cpp}
+
+当元素被移动(使用 as\_rvalue 视图)时,不要把 chunk\_by 视图用于相应范围。由于元素会被多次处理,它无法工作。例如下面的代码(见 \code{ranges/asrvaluechunk.cpp}):
+
+\begin{cpp}
+std::vector<std::string> coll{"tic", "tac", "toe", "47", "11"};
+auto v = coll | std::views::as_rvalue
+                 | std::views::chunk_by(sameSize)
+                 | std::ranges::to<std::vector>();
+std::println("{}", v);
+\end{cpp}
+
+输出如下:
+
+\begin{shell}
+[["", ""], ["", "", ""]]
+\end{shell}
+
+\mySamllsection{chunk\_by 视图与缓存}
+
+为获得更好性能(摊还常数复杂度),chunk\_by 视图在视图中缓存 \inlcpp{begin()} 的结果。这意味着对 chunk\_by 视图元素的第一次遍历比后续遍历更昂贵。
+
+因此,最好初始化一次 chunk\_by 视图并使用两次:
+
+\begin{cpp}
+// better:
+auto v1 = coll | std::views::chunk_by(myPredicate);
+check(v1);
+process(v1);
+\end{cpp}
+
+而不是初始化并使用两次:
+
+\begin{cpp}
+// worse:
+check(coll | std::views::chunk_by(myPredicate));
+process(coll | std::views::chunk_by(myPredicate));
+\end{cpp}
+
+当 chunk\_by 视图所引用的范围被修改时,缓存可能带来功能性后果。例如:
+
+\filename{ranges/chunkbycaching.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <cmath>
+#include <ranges>
+
+int main()
+{
+  std::vector coll{1, 2, 3, 4};
+  coll.reserve(100);
+  auto allEvenOrOdd = [] (auto x, auto y) {
+    return std::abs(x % 2) == std::abs(y % 2);
+  };
+
+  // initialize views:
+  auto v1 = coll | std::views::chunk_by(std::less{});
+  auto v2 = coll | std::views::chunk_by(allEvenOrOdd);
+
+  // apply views:
+  std::println("coll:      {} =>", coll);
+  std::println(" less:     {}", v1);
+  std::println(" even/odd: {}\n", v2);
+
+  // modify underlying range:
+  coll.insert(coll.begin(), -1);
+
+  // apply views again:
+  std::println("modified:  {} =>", coll);
+  std::println(" less:     {}", v1);
+  std::println(" even/odd: {}\n", v2);
+
+  // create new views and apply them:
+  auto coll2 = coll;
+  auto v3 = coll | std::views::chunk_by(std::less{});
+  auto v4 = coll | std::views::chunk_by(allEvenOrOdd);
+  std::println("new views: {} =>", coll);
+  std::println(" less:      {}", v3);
+  std::println(" even/odd: {}\n", v4);
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+coll:       [1, 2, 3, 4] =>
+  less:     [[1, 2, 3, 4]]
+  even/odd: [[1], [2], [3], [4]]
+
+modified:   [-1, 1, 2, 3, 4] =>
+  less:     [[-1, 1, 2, 3], [4]]
+  even/odd: [[-1], [1], [2], [3], [4]]
+
+new views: [-1, 1, 2, 3, 4] =>
+  less:     [[-1, 1, 2, 3, 4]]
+  even/odd: [[-1, 1], [2], [3], [4]]
+\end{shell}
+
+我们分别对递增元素序列、以及全偶或全奇元素序列做分块;在修改底层范围之前工作正常。然而修改之后,\inlcpp{begin()} 和/或 \inlcpp{end()} 不再正常工作:
+
+\begin{itemize}
+\item
+4 突然出现在一个新的子序列中。
+
+\item
+-1 与 1 不在同一个子序列中,尽管二者都是奇数。
+\end{itemize}
+
+这种错误行为的原因是:调用 \inlcpp{std::println()} 打印视图元素时,初始化了第一个和最后一个元素的缓存。没有前面的打印语句,第二次输出就会正常;也就是说,没有打印语句时一切都正常工作(是的,缓存的一个恶劣副作用是:一句打印或调用 \inlcpp{empty()} 都可能改变程序行为)。使用此前未用过的新视图时,一切都符合预期(直到下次修改后再使用这些视图)。
+
+经验法则:chunk\_by 视图只临时使用;至少不要在调用过 \inlcpp{begin()}、\inlcpp{end()} 或 \inlcpp{empty()} 的 chunk\_by 视图之后,再修改底层范围。
+
+\mySamllsection{chunk\_by 视图与 const}
+
+注意,无法对 const chunk\_by 视图迭代。
+
+例如:
+
+\begin{cpp}
+void processElems(const auto& coll) {
+  for (const auto& elem : coll) {
+    std::cout << elem << '\n';
+  }
+}
+
+std::vector vec{1, 2, 3, 4, 5};
+
+processElems(vec | std::views::chunk_by( ... ));          // ERROR
+\end{cpp}
+
+问题在于:只有非 const chunk\_by 视图才提供 \inlcpp{begin()},因为缓存迭代器会修改视图。
+
+要在通用代码中对该视图的元素迭代,必须使用万能/转发引用:
+
+\begin{cpp}
+void processElems(auto&& coll) {
+  ...
+}
+
+std::list lst{1, 2, 3, 4, 5};
+
+processElems(lst | std::views::chunk_by( ... ));          // OK
+\end{cpp}
+
+\mySamllsection{使用 chunk\_by 视图修改元素}
+
+chunk\_by 视图是会遇到引用元素问题的视图之一:只要底层范围元素可变,你总能修改 chunk\_by 视图引用的元素;即使不用 const 或引用声明元素也是如此。
+
+考虑下面的示例:
+
+\filename{ranges/chunkbyconst.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::vector coll{47, 11, 2, 8, 16, 10, 11};
+  std::println("{}", coll);
+
+  for (const auto& sub : coll | std::views::chunk_by(std::less{})) {
+    std::println("- process {}", sub);
+    sub.front() *= 10;   // OK compiles and modifies elements of coll
+  }
+
+  std::println("{}\n", coll);
+}
+\end{cpp}
+
+在视图中使用这些元素时,声明 \inlcpp{sub} 为 const 并不会让 \inlcpp{coll} 中的元素变为 const。程序输出如下:
+
+\begin{shell}
+[47, 11, 2, 8, 16, 10, 11]
+- process [47]
+- process [11]
+- process [2, 8, 16]
+- process [10, 11]
+[470, 110, 20, 8, 16, 100, 11]
+\end{shell}
+
+要避免意外修改元素,应使用 as\_const 视图:
+
+\begin{cpp}
+for (auto sub : coll | std::views::chunk_by(std::less{})
+                       | std::views::as_const) {
+  sub.front() *= 10;          // ERROR (good)
+}
+\end{cpp}
+
+\mySamllsection{chunk\_by 视图的特殊特征}
+
+chunk\_by 视图提供自己的迭代器,类别与底层范围相同。
+
+注意,只有底层范围是公共范围,并且要么具有大小、要么不是双向范围(纯输入或前向范围)时,chunk\_by 视图才是公共范围。为协调类型,可能需要使用 common 视图。
+
+\mySamllsection{chunk\_by 视图的接口}
+
+表 14.11 列出了 chunk\_by 视图的 API。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+chunk\_by\_view v\{\} & 引用默认构造范围的 chunk\_by\_view \\
+chunk\_by\_view v\{rg, pred\} & 按谓词 pred 对 rg 的元素分组的 chunk\_by\_view \\
+v.begin() & 返回 begin 迭代器 \\
+v.end() & 返回哨兵(end 迭代器) \\
+v.cbegin() & 返回常量 begin 迭代器 \\
+v.cend() & 返回常量哨兵(end 迭代器) \\
+v.empty() & 返回 v 是否为空(范围支持时可用) \\
+if (v) & 若非空则为 true(\inlcpp{empty()} 已定义时可用) \\
+v.front() & 返回第一个元素(前向迭代时可用) \\
+v.back() & 返回最后一个元素(双向且为公共范围时可用) \\
+v.base() & 返回对 v 所引用或持有范围的引用 \\
+v.pred() & 返回当前谓词 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 14.11 类 \code{std::ranges::chunk\_by\_view<>} 的操作
+\end{center}

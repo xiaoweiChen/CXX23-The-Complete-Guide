@@ -1,0 +1,158 @@
+% 原文标题: 5.1 The Former Problem of the Range-Based for Loop
+
+下面我们详细考察 C++23 所解决的基于范围的 for 循环问题。
+
+\mySubsubsection{5.1.1}{问题的第一个示例}
+
+先通过第一个示例来演示问题及其解决方式。
+
+\mySamllsection{问题的第一个具体示例}
+
+考虑下面的示例:
+
+\filename{lang/rbfor1.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <string>
+#include <optional>
+
+std::optional<std::string> getOptString(int num)
+{
+  if (num <= 0) {
+    return std::nullopt; // return no value
+  }
+  // return a test string with num characters:
+  return std::string(num, '+');
+}
+
+int main()
+{
+  // OK:
+  std::cout << getOptString(20).value() << '\n';
+
+  // RUNTIME ERROR (undefined behavior) before C++23:
+  for (const auto& elem : getOptString(20).value()) {
+    std::cout << elem << ' ';
+  }
+  std::cout << '\n';
+}
+\end{cpp}
+
+首先,我们定义一个辅助函数 \inlcpp{getOptString()},它按给定大小返回一个临时的 optional 字符串:
+
+\begin{cpp}
+std::optional<std::string> getOptString(int num)
+{
+  if (num <= 0) {
+    return std::nullopt; // return no value
+  }
+  // return a test string with num characters:
+  return std::string(num, '+');
+}
+\end{cpp}
+
+返回 optional 字符串是有意义的:如果传入 0 或负值,返回值表示“没有字符串”。
+
+在 \inlcpp{main()} 开头,我们用这个辅助函数打印出字符串的值:
+
+\begin{cpp}
+std::cout << getOptString(20).value() << '\n';
+\end{cpp}
+
+为访问其中的值,我们使用 \inlcpp{value()},它返回 \inlcpp{std::optional<>} 所保存的值;若没有值则抛出异常。这里一切正常,该语句的输出为:
+
+\begin{shell}
+++++++++++++++++++++
+\end{shell}
+
+随后,我们用基于范围的 for 循环遍历该字符串值的各个字符:
+
+\begin{cpp}
+for (const auto& elem : getOptString(20).value()) {
+  std::cout << elem << ' ';
+}
+\end{cpp}
+
+问题在于:在 C++23 之前,这会触发未定义行为:
+
+\begin{itemize}
+\item
+它可能(意外地)正常工作:
+
+\begin{shell}
++ + + + + + + + + + + + + + + + + + + +
+\end{shell}
+
+\item
+它可能打印出乱码(问号代表无法辨认的字符):
+
+\begin{shell}
+? ? } { ? ? u ? ? p + + + +
+\end{shell}
+
+\item
+它可能什么都不打印,和/或程序可能中止(并产生核心转储)。
+\end{itemize}
+
+\mySamllsection{到底哪里出了问题}
+
+出现这种未定义行为的原因是:基于范围的 for 循环自 C++11 起就被规定为按如下方式遍历各个值,就好像调用了下面的代码:
+
+\begin{cpp}
+auto&& coll = getOptString(20).value();
+for (auto pos = coll.begin(); pos != coll.end(); ++pos) {
+  std::cout << *pos << ' ';
+}
+\end{cpp}
+
+在基于范围的 for 循环内部,我们先初始化一个引用,给所遍历的表达式起一个名字:
+
+\begin{cpp}
+auto&& coll = getOptString(20).value();
+\end{cpp}
+
+当用一个临时对象初始化这样的引用时,通常代码可以正常工作,因为按规则引用会延长其初始值的生命周期:
+
+\begin{cpp}
+auto&& coll = getString(20);   // OK: reference to temporary
+\end{cpp}
+
+按规则,\inlcpp{coll} 会延长 \inlcpp{getString(20)} 返回的临时字符串的生命周期;其析构被推迟到 \inlcpp{coll} 被销毁时。
+
+然而在我们的示例中,该引用并不是用 \inlcpp{getOptString(20)} 返回的临时对象初始化的,而是用 \inlcpp{value()} 返回的引用初始化的:
+
+\begin{cpp}
+auto&& coll = getOptString(20).value();   // OOPS: reference to reference to temporary
+\end{cpp}
+
+这个引用延长的是该引用本身的生命周期,而不是该引用所指向的临时对象的生命周期。其结果是:\inlcpp{getOptString(20)} 的返回值在初始化结束时即被销毁,此后 \inlcpp{coll} 指向的是一个引用,而该引用又指向一个已经不再存在的对象。
+
+\mySubsubsection{5.1.2}{C++23 是如何修复该问题的}
+
+C++23 为基于范围的 for 循环规定了一条特殊的生命周期规则,从而解决了该问题:现在,在“待遍历集合”的表达式中创建的任何临时对象,都会一直存活到该基于范围的 for 循环结束。
+
+换言之,自 C++23 起,基于范围的 for 循环可以安全地遍历指向临时对象的引用:
+
+\begin{cpp}
+for (const auto& elem : getTmp().getRef()) {   // BROKEN before C++23; OK since C++23
+  std::cout << elem << ' ';
+}
+\end{cpp}
+
+这意味着上面那个遍历临时 optional 对象的引用(\inlcpp{value()})的示例程序,自 C++23 起可以正常工作:
+
+\begin{cpp}
+for (const auto& elem : getOptString(20).value()) {   // OK since C++23
+  std::cout << elem << ' ';
+}
+\end{cpp}
+
+注意,该修复只适用于基于范围的 for 循环。在 C++23 中,如下这样实现代码仍然是损坏的:
+
+\begin{cpp}
+auto&& coll = getOptString(20).value();   // still RUNTIME ERROR in C++23
+for (auto pos = coll.begin(); pos != coll.end(); ++pos) {
+  std::cout << *pos << ' ';
+}
+\end{cpp}

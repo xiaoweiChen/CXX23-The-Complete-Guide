@@ -1,0 +1,58 @@
+% 原文标题: 20.1 Motivation for Span Streams
+
+对于从字符串格式化读取或向字符串格式化写入,C++ 提供了字符串流。\inlcpp{std::istringstream}、\inlcpp{std::ostringstream}、\inlcpp{std::stringstream} 等字符串流类型写入 \inlcpp{std::string},后者会动态分配内存。
+
+字符串流引入时,它们取代了 char\* 流,后者可以用 \inlcpp{std::istrstream}、\inlcpp{std::ostrstream}、\inlcpp{std::strstream} 等类型从 char\* 缓冲区读取和写入。因此,char\* 流在此前所有 C++ 标准中一直被标记为废弃。不过,char\* 流仍然可用,甚至仍在被使用。\footnote{注意,C++29 将从 C++ 标准中移除 char\* 流。} 原因是它们提供了直接从 char 缓冲区格式化读取或向其格式化写入的能力。例如:
+
+\filename{lib/ostrstream.cpp}
+
+\begin{cpp}
+#include <print>
+#include <strstream>
+
+int main()
+{
+  // fix-sized buffer initialized with 33 ’?’ and the null terminator:
+  constexpr int len = 33;
+  char buf[len+1]{};
+  for (int i = 0; i < len; ++i) buf[i] = '?';
+  std::println("buf: {:?}", buf);
+
+  // create an output stream to static char buffer (DEPRECATED):
+  std::ostrstream strBuf{buf, len};
+
+  double d = 47.11;
+  strBuf << "double d: " << d;
+  std::println("buf: {:?}", buf);
+
+  strBuf << " <end>";
+  std::println("buf: {:?}", buf);
+
+  strBuf << '\0';
+  std::println("buf: {:?}", buf);
+}
+\end{cpp}
+
+程序把 char 缓冲区 \inlcpp{buf} 传给一个 \inlcpp{std::ostrstream},以便用通常的输出流 API 和 \inlcpp{operator <<} 设置或覆盖缓冲区中的字符:
+
+\begin{cpp}
+constexpr int len = 33;
+char buf[len+1]{};
+...
+std::ostrstream strBuf{buf, len}; // initialize char* stream to buf
+\end{cpp}
+
+向 char\* 流写入就是向缓冲区 \inlcpp{buf} 写入,因此程序输出如下:
+
+\begin{shell}
+buf: "?????????????????????????????????"
+buf: "double d: 47.11??????????????????"
+buf: "double d: 47.11 <end>????????????"
+buf: "double d: 47.11 <end>"
+\end{shell}
+
+注意,向 char\* 流写入会覆盖已有字符,而不会添加空终止符。因此,在写入空终止符 \inlcpp{'\0'}(也可以写 \inlcpp{std::ends})之前,打印缓冲区时末尾仍能看到问号。
+
+这个示例的问题在于,\inlcpp{std::ostrstream} 之类的 char\* 流类型自 C++98 起就被废弃。这些流被认为不安全、难以使用,因为根据其状态,它们可能分配内存也可能不分配,要求程序员非常小心,以避免内存管理问题。相比之下,字符串流始终写入内部管理的 \inlcpp{std::string},提供了安全得多的接口。然而,迄今为止,一直没有替代方案用于直接写入一个静态大小、已有的 char 缓冲区。
+
+使用 \inlcpp{std::istrstream} 或 \inlcpp{std::strstream} 从 char 缓冲区格式化读取或读写时,存在同样的问题。

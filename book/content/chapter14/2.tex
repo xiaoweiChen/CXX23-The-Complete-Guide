@@ -1,0 +1,158 @@
+% 原文标题: 14.2 Generating Views
+
+本节讨论 C++23 引入的、自行生成值的所有视图。它们不引用视图之外的元素或值。
+
+\mySubsubsection{14.2.1}{repeat 视图}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{属性} & \textbf{说明} \\
+\midrule
+\endfirsthead
+\endhead
+工厂 & \code{std::views::repeat()} \\
+类型 & \code{std::ranges::repeat\_view<>} \\
+内容 & 同一指定值的多个元素 \\
+元素类型 & 右值引用 \\
+类别 & 随机访问 \\
+是否具有大小 & 若非不限次数 \\
+是否为公共范围 & 若非不限次数 \\
+是否为借用范围 & 否 \\
+缓存 & 无 \\
+可否 const 迭代 & 总是 \\
+const 传播 & 元素始终为 const \\
+\bottomrule
+\end{longtable}
+
+repeat 视图生成一个值序列。该序列可以是有限的,也可以是不限次数(无尽)的。
+
+例如:
+
+\filename{ranges/repeatview.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <ranges>
+
+int main()
+{
+  for (const auto& elem : std::views::repeat("hello", 4)) {
+    std::cout << elem << ' '; // prints: hello hello hello hello
+  }
+  std::cout << '\n';
+
+  for (int i : std::views::repeat(42)) {
+    std::cout << i << ' ';     // prints: 42 42 42 ... (unlimited)
+  }
+  std::cout << '\n';
+}
+\end{cpp}
+
+程序的输出如下:
+
+\begin{shell}
+hello hello hello hello
+42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 42 ...
+\end{shell}
+
+\mySamllsection{repeat 视图的类型}
+
+repeat 视图可以、通常也应当用范围适配器创建:
+
+\begin{cpp}
+std::views::repeat(val)
+std::views::repeat(val, num)
+\end{cpp}
+
+视图的类型是 \inlcpp{std::ranges::repeat_view<>},其中第一个模板形参是值的类型,第二个模板形参是指定大小的类型。如果未指定大小,第二个大小类型为 \inlcpp{std::unreachable_sentinel_t}:
+
+\begin{cpp}
+std::views::repeat("hi", 4)                      // std::ranges::repeat_view<const char*,
+                                                 //                                int>
+std::views::repeat(std::string{"hi"}, 4) // std::ranges::repeat_view<std::string,
+                                                 //                                int>
+std::views::repeat(7)                            // std::ranges::repeat_view<int,
+                                                 //          std::unreachable_sentinel_t>
+\end{cpp}
+
+也可以不用范围适配器直接初始化 repeat 视图:
+
+\begin{cpp}
+std::ranges::repeat_view{"hi", 4}                          // repeat_view<const char*, int>
+std::ranges::repeat_view<std::string, int>{"hi", 4} // repeat_view<string, int>
+\end{cpp}
+
+注意,被重复值的类型既不能是 const,也不能是引用。指定的大小必须是整数类型且为正。
+
+repeat 视图只能位于管道的开头。
+
+\mySamllsection{repeat 视图的特殊特征}
+
+待重复的值保存在视图内部。每个迭代器都引用它,并按需以 \inlcpp{const&} 形式给出其值。因此 repeat 视图不是借用范围(脱离其视图后迭代器无法使用)。
+
+repeat 视图的迭代器始终具有随机访问(因为值始终相同,任何偏移都会被忽略)。
+
+repeat 视图若非不限次数,则既是公共范围,也具有大小。如果不限次数,可能需要用 common 视图协调迭代器和哨兵的类型。
+
+\mySamllsection{repeat 视图的接口}
+
+表 14.2 列出了 repeat 视图的 API。
+
+下面是一些如何初始化元素数量不限的 repeat 视图的示例:
+
+\begin{cpp}
+std::ranges::repeat_view<int> v1;                    // unlimited ints with value 0
+std::ranges::repeat_view<std::string> v2;            // unlimited empty std::strings
+std::ranges::repeat_view v3{42};                     // unlimited ints with value 42
+std::ranges::repeat_view v4{"hi"};                   // unlimited const char* elems with value "hi"
+std::ranges::repeat_view<std::string> v5{"hi"};      // unlimited strings with value "hi"
+// unlimited number of strings with value "??????????":
+std::ranges::repeat_view<std::string> v6{std::piecewise_construct,
+                                         std::tuple{10, '?'}};
+\end{cpp}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.48\textwidth}>{\raggedright\arraybackslash}p{0.46\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{repeat\_view<Type>\{\}} & 默认构造元素的不限次数 repeat\_view \\
+\code{repeat\_view\{val\}} & 不限次数、值为 val 的 repeat\_view \\
+\code{repeat\_view\{val, num\}} & 含 num 个值为 val 的元素的 repeat\_view \\
+\code{repeat\_view\{std::piecewise\_construct, valTpl\}} & 用 valTpl 初始化元素的不限次数 repeat\_view \\
+\code{repeat\_view\{std::piecewise\_construct, valTpl, numTpl\}} & 用 valTpl 初始化、numTpl 个元素的 repeat\_view \\
+v.begin() & 返回 begin 迭代器 \\
+v.end() & 返回哨兵(end 迭代器) \\
+v.cbegin() & 返回常量 begin 迭代器 \\
+v.cend() & 返回常量哨兵(end 迭代器) \\
+v.empty() & 返回 v 是否为空 \\
+if (v) & 若非空则为 true \\
+v.size() & 返回元素个数(若非不限次数则可用) \\
+v.front() & 返回第一个元素 \\
+v.back() & 返回最后一个元素(若非不限次数则可用) \\
+v[idx] & 返回第 idx 个元素 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 14.2 类 \code{std::ranges::repeat\_view<>} 的操作
+\end{center}
+
+最后一种初始化元素的方式,对于创建既不可复制也不可移动的元素特别有用。
+
+指定元素个数的类似初始化写法如下:
+
+\begin{cpp}
+std::ranges::repeat_view<std::string, int> v1{"", 5};                   // five empty std::strings
+std::ranges::repeat_view v2{std::string{""}, 5};                       // five empty std::strings
+std::ranges::repeat_view v3{42, 5};                                      // five ints with value 42
+std::ranges::repeat_view v4{"hi", 5};                                    // five const char* "hi"
+std::ranges::repeat_view<std::string, int> v5{"hi", 5};                  // five std::strings "hi"
+// five strings with value "??????????":
+std::ranges::repeat_view<std::string, int> v6{std::piecewise_construct,
+                                              std::tuple{10, '?'},
+                                              std::tuple{5}};
+\end{cpp}
+
+由于类模板实参推导的规则:只要至少需要指定一个模板形参(本例中用以说明字符串字面量转换为字符串),就必须指定全部模板形参。注意,分段构造时必须指定全部形参,而且大小也必须用元组指定。

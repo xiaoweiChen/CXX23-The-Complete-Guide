@@ -1,0 +1,101 @@
+% 原文标题: 4.2 Formatted Output of Tuples and Pairs
+
+C++23 为 tuple 和 pair 提供了格式化输出。可以在 \inlcpp{std::format()} 和 \inlcpp{std::println()} 中使用这种格式化。
+
+下面是对 \inlcpp{std::tuple<>} 和 \inlcpp{std::pair<>} 做格式化输出的示例:
+
+\filename{format/formattuples.cpp}
+
+\begin{cpp}
+#include <iostream>   // for std::cout
+#include <format>     // for std::format
+#include <print>      // for std::print
+#include <tuple>      // for std::tuple
+#include <utility>    // for std::pair
+
+int main ()
+{
+  std::tuple t{47, 0.4, "hi", '?'};    // 4-element tuple
+  std::cout << std::format("{}\n", t);
+  std::cout << std::format("{:_^25}\n", t);
+  std::println("{:_^25}\n", t);
+
+  std::println("default: {}", t);
+  std::println("{{:n}} :   {:n}\n", t);
+
+  std::pair p{"val", 11};             // could also be a 2-elem tuple
+  std::println("default: {}", p);
+  std::println("{{:n}} :   {:n}", p);
+  std::println("{{:m}} :   {:m}\n", p);
+}
+\end{cpp}
+
+程序的输出如下:
+
+\begin{shell}
+(47, 0.4, "hi", ’?’)
+__(47, 0.4, "hi", ’?’)___
+__(47, 0.4, "hi", ’?’)___
+
+default: (47, 0.4, "hi", ’?’)
+{:n} :   47, 0.4, "hi", ’?’
+
+default: ("val", 11)
+{:n} :   "val", 11
+{:m} :   "val": 11
+\end{shell}
+
+可以看到,现在可以按照以下规则把 tuple 和 pair 作为 \inlcpp{std::format()}、\inlcpp{std::print()} 和 \inlcpp{std::println()} 的参数:
+
+\begin{itemize}
+\item
+默认情况下,tuple/pair 用圆括号作为定界符,元素之间用 \code{", "} 分隔。
+
+\item
+可以指定填充字符、对齐方式和最小宽度。
+
+\item
+可以用 \code{n} 格式说明符关闭定界符。
+
+\item
+对于 pair 和二元 tuple,可以用 \code{m} 格式说明符切换为键值风格的 \code{key:val} 语法。
+\end{itemize}
+
+注意,字符串和字符参数始终以调试模式打印。这意味着它们会被双引号或单引号括起来,反斜杠字符会打印为两个反斜杠字符(\code{"\textbackslash\textbackslash"})。
+
+例如,考虑打印一个包含反斜杠字符、以及内部带双引号的原始字符串的 tuple:
+
+\begin{cpp}
+std::tuple t2{'\\',
+                R"(<font color="red">ERROR</font>)"
+               };
+std::println("{}", t2);
+\end{cpp}
+
+这段代码打印如下:
+
+\begin{shell}
+(’\\’, "<font color=\"red\">ERROR</font>")
+\end{shell}
+
+这里没有可以关闭调试模式的格式说明符,只能跳过定界符:
+
+\begin{cpp}
+std::println("{:n}", t2);            // ’\\’, "<font color=\"red\">ERROR</font>"
+std::println("{:n:}", t2);           // ERROR
+\end{cpp}
+
+还要注意,无法指定 tuple/pair 中各个元素各自的格式化方式。原因是元素可能属于不同类型,而我们没有针对特定元素做格式化的语法。
+
+只能借助变通方法,例如使用结构化绑定(C++17 引入):
+
+\begin{cpp}
+const auto& [key, val] = t2;               // let key and val refer to the tuple elements
+std::println("({}, {})", key, val);
+\end{cpp}
+
+这段代码打印如下:
+
+\begin{shell}
+(\, <font color="red">ERROR</font>)
+\end{shell}

@@ -1,0 +1,1005 @@
+% 原文标题: 14.7 Views That Join Ranges
+
+本节讨论 C++23 引入的、连接多个范围元素的所有视图。
+
+\mySubsubsection{14.7.1}{join\_with 视图}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{属性} & \textbf{说明} \\
+\midrule
+\endfirsthead
+\endhead
+适配器 & \code{std::views::join\_with()} \\
+类型 & \code{std::ranges::join\_view<>} \\
+内容 & 把多个范围的所有元素作为一个视图连接 \\
+元素类型 & 与传入范围相同 \\
+要求 & 至少为输入范围 \\
+类别 & 输入到双向 \\
+是否具有大小 & 否 \\
+是否为公共范围 & 视情形而定 \\
+是否为借用范围 & 否 \\
+缓存 & 无 \\
+可否 const 迭代 & 作用于可 const 迭代范围且元素为 const 引用时 \\
+const 传播 & 总是 \\
+\bottomrule
+\end{longtable}
+
+join\_with 视图用一个分隔元素,把一个范围的多个子范围中的所有元素连接起来,分隔元素位于各子范围的元素之间。
+
+下面是一个使用 join\_with 视图的完整示例程序:
+
+\filename{ranges/joinwithview.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <array>
+#include <ranges>
+
+int main()
+{
+  std::vector<std::string> rg1{"tic", "tac", "toe"};
+  std::vector<std::string> rg2{"none"};
+  std::vector<std::string> rg3{"one", "two"};
+  std::array coll{rg1, rg2, rg3};
+
+  std::println("coll: {}", coll);                                           // ranges of ranges
+  std::println("join: {}", coll | std::views::join);                        // joined
+  std::println(" +sep: {}", coll | std::views::join_with("--"));            // with separator
+  std::println("       {}", std::views::join_with(coll, "--"));             // with separator
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+coll: [["tic", "tac", "toe"], ["none"], ["one", "two"]]
+join: ["tic", "tac", "toe", "none", "one", "two"]
+ +sep: ["tic", "tac", "toe", "--", "none", "--", "one", "two"]
+       ["tic", "tac", "toe", "--", "none", "--", "one", "two"]
+\end{shell}
+
+使用
+
+\begin{cpp}
+coll | std::views::join | std::views::join_with('-')
+\end{cpp}
+
+会得到一个由所有字符组成的集合,所有集合的所有单词之间用 '-' 分隔:
+
+\begin{shell}
+t i c - t a c - t o e - n o n e - o n e - t w o
+\end{shell}
+
+要连接若干原生数组,可以把 join\_with 视图作用于一个由原生数组集合构成的 \inlcpp{std::ranges::subrange}。例如:
+
+\begin{cpp}
+int arr1[]{1, 2, 3, 4, 5};
+int arr2[] = {0, 8, 15};
+int arr3[10]{1, 2, 3, 4, 5};
+...
+std::array<std::ranges::subrange<int*>, 3> coll{arr1, arr2, arr3};
+std::println("{}", std::ranges::join_with_view{coll});
+\end{cpp}
+
+或者,也可以这样声明 \inlcpp{coll}:
+
+\begin{cpp}
+std::array coll{std::ranges::subrange{arr1},
+                std::ranges::subrange{arr2},
+                std::ranges::subrange{arr3}};
+\end{cpp}
+
+\mySamllsection{join\_with 视图的类型}
+
+join\_with 视图可以、通常也应当用范围适配器创建:
+
+\begin{cpp}
+std::views::join_with(rgOfRanges, sep)
+rgOfRanges | std::views::join_with(sep)
+\end{cpp}
+
+与视图的惯例一致,join\_with 视图在内部把传入范围保存为视图(借助 \inlcpp{std::views::all()}):
+
+\begin{itemize}
+\item
+对传入的视图直接引用。
+
+\item
+对容器和其他非视图范围,间接引用:左值用 ref\_view,右值用 owning\_view。
+\end{itemize}
+
+传入的分隔符同样如此,它通常成为一个单元素视图。
+
+例如,考虑一个字符串范围(记住字符串本身也是范围):
+
+\begin{cpp}
+std::list<std::string> words{"hello", "world", "!"};
+
+auto a = std::views::join_with(words, '-');                           // join_with view of ref view
+auto b = std::views::join_with(std::move(words), '-');                // join_with view of owning view
+std::string s{"hi"};
+// join_with view of repeat view and single view:
+auto c = std::views::join_with(std::views::repeat(s, 3), '-');
+\end{cpp}
+
+因此,只要传入范围有效,join\_with 视图就有效(除非传入临时容器,此时容器被移入一个 owning 视图)。
+
+视图的类型是 \inlcpp{std::ranges::join_with_view<>},第一个模板形参是底层范围之范围的视图类型,第二个模板形参是传入分隔符的视图类型。
+
+也可以不用范围适配器直接初始化 join\_with 视图:
+
+\begin{cpp}
+std::list<std::string> words{"hello", "world", "!"};
+
+std::ranges::join_with_view v{words, '-'};
+\end{cpp}
+
+\mySamllsection{join\_with 视图与 const}
+
+注意,并非总能对 const join\_with 视图迭代。如果范围不可 const 迭代,或内层范围给出普通值而非引用,就无法进行 const 迭代。
+
+后一种情形考虑下面的示例:
+
+\filename{ranges/joinwithconst.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <array>
+#include <ranges>
+
+void printConstColl(const auto& coll)
+{
+  std::println("{}", coll);
+}
+
+int main()
+{
+  std::vector<std::string> rg1{"tic", "tac", "toe"};
+  std::vector<std::string> rg2{"none"};
+  std::vector<std::string> rg3{"one", "two"};
+  std::array collOfColls{rg1, rg2, rg3};
+
+  printConstColl(collOfColls);                                                      // OK
+
+  printConstColl(collOfColls | std::views::join_with("--"));                        // OK
+
+  // convert inner collections to plain values:
+  auto collAsValue = [] (const auto& coll) { return coll; };
+  auto collOfValueColls = collOfColls | std::views::transform(collAsValue);
+  printConstColl(collOfValueColls | std::views::join_with("--"));   // ERROR
+}
+\end{cpp}
+
+使用 join\_with 时,对由三个范围构成的数组的元素调用把范围作为 const 引用接收的 \inlcpp{printConstColl()} 是可行的,输出如下:
+
+\begin{shell}
+[["tic", "tac", "toe"], ["none"], ["one", "two"]]
+["tic", "tac", "toe", "--", "none", "--", "one", "two"]
+\end{shell}
+
+然而,当把整个数组传给一个按值给出所有内层范围的 transform 视图时,调用 \inlcpp{printConstColl()} 无法编译。
+
+\mySamllsection{join\_with 视图的特殊特征}
+
+join\_with 视图是 C++20 引入的 join 视图的扩展,同样处理范围之范围。因此它有外层和内层迭代器,所得视图的属性可能同时取决于二者。
+
+join\_with 视图提供自己的迭代器,类别为所有底层范围中最好的类别,但至多为双向。
+
+外层迭代器的最终类别:若外层和内层范围都至少为双向,且内层范围是公共范围,则为双向;否则,若外层和内层范围都至少为前向,则为前向;否则为输入范围。
+
+注意,内部迭代器不支持迭代器特征。因此应优先使用 \inlcpp{std::ranges::next()} 这类工具,而不是 \inlcpp{std::next()},否则代码可能无法编译。
+
+\mySamllsection{join\_with 视图的接口}
+
+表 14.12 列出了 join\_with 视图的 API。注意,join\_with 视图没有 \inlcpp{size()} 成员函数。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+join\_with\_view v\{\} & 引用默认构造范围的 join\_with\_view \\
+join\_with\_view v\{rgs, sep\} & 引用 rgs 各子范围元素、以 sep 分隔的 join\_with\_view \\
+v.begin() & 返回 begin 迭代器 \\
+v.end() & 返回哨兵(end 迭代器) \\
+v.cbegin() & 返回常量 begin 迭代器 \\
+v.cend() & 返回常量哨兵(end 迭代器) \\
+v.empty() & 返回 v 是否为空(范围支持时可用) \\
+if (v) & 若非空则为 true(\inlcpp{empty()} 已定义时可用) \\
+v.front() & 返回第一个元素(前向迭代时可用) \\
+v.back() & 返回最后一个元素(双向且为公共范围时可用) \\
+v.base() & 返回对 v 所引用或持有范围的引用 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 14.12 类 \code{std::ranges::join\_with\_view<>} 的操作
+\end{center}
+
+\mySubsubsection{14.7.2}{zip 视图}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{属性} & \textbf{说明} \\
+\midrule
+\endfirsthead
+\endhead
+适配器 & \code{std::views::zip()} \\
+类型 & \code{std::ranges::zip\_view<>} \\
+内容 & 多个范围对应元素的元组 \\
+元素类型 & 被引用元素的 n 元素 \code{std::tuple<>} \\
+要求 & 至少为输入范围 \\
+类别 & 与传入范围相同,至多为随机访问 \\
+是否具有大小 & 作用于具有大小的范围时 \\
+是否为公共范围 & 视情形而定 \\
+是否为借用范围 & 仅当全部作用于借用范围时 \\
+缓存 & 无 \\
+可否 const 迭代 & 作用于可 const 迭代的范围时 \\
+const 传播 & 从不(元素 const 失效) \\
+\bottomrule
+\end{longtable}
+
+类模板 \inlcpp{std::ranges::zip_view<>} 定义了一个视图:其元组引用所有传入范围的对应元素。每个元素是一个 \inlcpp{std::tuple<>},含各传入范围的一个元素引用。zip 视图的大小是所有底层范围中的最小大小。
+
+考虑下面的示例:
+
+\filename{ranges/zipview.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <list>
+#include <ranges>
+
+int main()
+{
+  std::vector<std::string> vec{"tic", "tac", "toe"};
+  std::list lst = {47, 11, 0, 8, 15};
+  std::println("{}", vec);
+  std::println("{}\n", lst);
+
+  for (auto [name, val] : std::views::zip(vec, lst)) {
+    std::println("{}:{}", name, val);
+  }
+  std::println("");
+
+  for (auto [i, x, y] : std::views::zip(std::views::iota(1), vec, lst)) {
+    std::println("{}: {}/{}", i, x, y);
+  }
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+["tic", "tac", "toe"]
+[47, 11, 0, 8, 15]
+
+tic:47
+tac:11
+toe:0
+
+1: tic/47
+2: tac/11
+3: toe/0
+\end{shell}
+
+可以传入多个范围初始化视图。范围数量指定每个对应元素元组中的元素个数。视图大小为底层范围大小中的最小值(只要每个范围还有元素,就处理下去)。
+
+所得视图有三个元素,因为只有对这三个元素,所有传入范围才都有元素。
+
+每个元素的类型是一个 \inlcpp{std::tuple<>},含各底层范围的一个被引用元素。
+
+注意,声明 \inlcpp{auto [i, x, y]} 使用了 C++17 引入的结构化绑定特性,可按指定名字直接访问所有元素。也可以像下面这样用 \inlcpp{std::get<>()} 访问元组元素:
+
+\begin{cpp}
+for (std::tuple elem : std::views::zip(vec, lst)) {
+  std::println("{}:{}", std::get<0>(elem), std::get<1>(elem));
+}
+\end{cpp}
+
+作为特例,可以完全不传范围给 zip 视图。此时初始化一个空视图;因为组合多个范围元素的通用代码将没有元素可处理。考虑下面的示例:\footnote{感谢 Jonathan Müller 指出这一点。}
+
+\filename{ranges/zipviewempty.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <array>
+#include <ranges>
+
+int innerProduct(auto&&... rgs)
+{
+  int result = 0;
+  for (auto tpl : std::views::zip(rgs...))
+    std::apply([&](auto&&... vals) {
+                  result += (1 * ... * vals);
+               },
+               tpl);
+  return result;
+}
+
+int main()
+{
+  std::cout << innerProduct(std::array{1, 2, 3},
+                            std::array{4, 5, 6}) << '\n';                  // 32
+  std::cout << innerProduct() << '\n';                                     // 0
+}
+\end{cpp}
+
+只要底层范围元素可变,元素就可以被修改。这意味着会遇到引用元素的相关问题。
+
+\mySamllsection{zip 视图的类型}
+
+zip 视图可以、通常也应当用范围适配器创建:
+
+\begin{cpp}
+std::views::zip(rg1, rg2, ...)
+\end{cpp}
+
+可以看到,zip 视图只能位于管道开头。
+
+与视图的惯例一致,zip 视图在内部把传入范围保存为视图(借助 \inlcpp{std::views::all()}):
+
+\begin{itemize}
+\item
+对传入的视图直接引用。
+
+\item
+对容器和其他非视图范围,间接引用:左值用 ref\_view,右值用 owning\_view。
+\end{itemize}
+
+例如:
+
+\begin{cpp}
+std::vector<std::string> vec;
+std::list<int> lst;
+...
+std::views::zip(vec, lst)                                     // zip view of ref views to vector and list
+std::views::zip(std::move(vec), std::list<int>{})             // zip view of owning views to vector/list
+// zip view to iota view and repeat view:
+std::views::zip(std::views::iota(1,9), std::views::repeat(17, 4))
+\end{cpp}
+
+因此,只要传入范围有效,zip 视图就有效(除非传入临时容器,此时容器被移入一个 owning 视图)。
+
+也可以不用范围适配器直接初始化 zip 视图:
+
+\begin{cpp}
+std::vector<std::string> vec;
+std::list<int> lst;
+...
+std::ranges::zip_view v{vec, lst};
+\end{cpp}
+
+\mySamllsection{zip 视图元素的类型}
+
+如前所述,每个元素的类型是一个 \inlcpp{std::tuple<>},含各底层范围的当前元素。
+
+每个元素的确切类型是一个 \inlcpp{std::tuple<>},其中每项都是底层范围元素的引用。这对元素的读写都有巨大影响,由此得到以下准则:
+
+\begin{itemize}
+\item
+使用 \inlcpp{auto} 或正确元素类型(带引用)。
+
+\item
+把元素整体声明为引用没有收益。
+
+\item
+把元素声明为 const 并不能让元素变为常量。
+\end{itemize}
+
+下面的示例展示了 zip 视图元素的正确类型:
+
+\begin{cpp}
+std::vector<std::string> coll{"tic", "tac", "toe"};
+std::list lst{1, 2, 3, 4, 5};
+
+for (std::tuple<std::string&, int&> elem : std::views::zip(coll, lst)) {
+  ...
+}
+\end{cpp}
+
+每个元组项的值都是底层范围元素的引用,这样处理 zip 视图中的元素时不会复制它们。然而,这也意味着把元素声明为(const)引用并没有收益。使用 \inlcpp{auto} 时同样如此:
+
+\begin{cpp}
+std::vector<std::string> vec;
+std::list<long double> lst;
+...
+for (auto elem : coll | std::views::zip(vec, lst)) ...                     // good performance
+for (const auto& elem : coll | std::views::zip(vec, lst)) ... // not better
+\end{cpp}
+
+如果不使用 \inlcpp{auto},务必确保元素类型正确:不要忘记指定对底层元素使用引用。若遗漏引用,每个元素都会被复制,带来性能损失:
+
+\begin{cpp}
+for (std::tuple<std::string&, long double&> elem                         // OK
+      : std::views::zip(vec, lst)) ...
+for (std::tuple<std::string, long double> elem                           // BAD performance
+      : std::views::zip(vec, lst)) ...
+\end{cpp}
+
+在第二个循环中,每个元素都被复制,可能导致循环花费的时间明显超过必要水平。
+
+\mySamllsection{使用 zip 视图修改元素}
+
+只要底层范围元素可变,你总能修改 zip 视图引用的元素;即使不用引用声明元素也是如此。由于元组内部使用指向底层元素的引用,每个 zip 元素都是对底层范围元素的引用:
+
+\begin{cpp}
+for (auto elem : std::views::zip(vec, lst)) {
+  std::get<0>(elem) += "*";             // OK: compiles and modifies elements of coll
+}
+\end{cpp}
+
+或使用结构化绑定:
+
+\begin{cpp}
+for (auto [a, b] : std::views::zip(vec, lst)) {
+  a += "*";                      // OK: compiles and modifies elements of coll
+}
+\end{cpp}
+
+zip 视图是会遇到引用元素问题的视图之一:把元素声明为 const 并不能让元素变为 const,你仍然可以修改它们:
+
+\begin{cpp}
+for (const auto& elem : std::views::zip(vec, lst)) {                         // const has no effect
+  std::get<0>(elem) += "*";            // OOPS: still compiles and modifies (!!!)
+}
+\end{cpp}
+
+或:
+
+\begin{cpp}
+for (const auto& [a, b] : std::views::zip(vec, lst)) { // const has no effect
+  a += "*";                      // OOPS: still compiles and modifies (!!!)
+}
+\end{cpp}
+
+要避免意外修改元素,有两种选择:
+
+\begin{itemize}
+\item
+使用 as\_const 视图:
+\begin{cpp}
+for (auto elem : std::views::zip(vec, lst) | std::views::as_const) {
+  std::get<0>(elem) += "*";         // ERROR (good)
+}
+\end{cpp}
+
+\item
+用 const 引用完整限定元组成员。例如:
+\begin{cpp}
+using vConstRefT = std::ranges::range_const_reference_t<decltype(vec)>;
+using lConstRefT = std::ranges::range_const_reference_t<decltype(lst)>;
+for (std::tuple<vConstRefT, lConstRefT> elem : std::views::zip(vec, lst)) {
+  std::get<0>(elem) += "*";        // ERROR (good)
+}
+\end{cpp}
+\end{itemize}
+
+\mySamllsection{zip 视图的特殊特征}
+
+zip 视图提供自己的迭代器,类别与底层范围相同。
+
+注意,zip 视图在以下情形是公共范围(迭代器与哨兵类型相同):
+
+\begin{itemize}
+\item
+作用于一个公共范围;或
+\item
+作用于全为纯输入或前向范围的公共范围;或
+\item
+全为具有大小的随机访问范围。
+\end{itemize}
+
+\mySamllsection{zip 视图的接口}
+
+表 14.13 列出了 zip 视图的 API。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+zip\_view v\{\} & 引用默认构造范围的 zip\_view \\
+zip\_view v\{rg1, rg2, ...\} & 引用 rg1、rg2……对应元素的 zip\_view \\
+v.begin() & 返回 begin 迭代器 \\
+v.end() & 返回哨兵(end 迭代器) \\
+v.cbegin() & 返回常量 begin 迭代器 \\
+v.cend() & 返回常量哨兵(end 迭代器) \\
+v.empty() & 返回 v 是否为空(所有范围支持时可用) \\
+if (v) & 若非空则为 true(\inlcpp{empty()} 已定义时可用) \\
+v.size() & 返回元素个数(仅引用具有大小的范围时可用) \\
+v.front() & 返回第一个元素(所有范围前向时可用) \\
+v.back() & 返回最后一个元素(所有范围双向且为公共范围时可用) \\
+v[idx] & 返回第 idx 个元素(所有范围支持随机访问时可用) \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 14.13 类 \code{std::ranges::zip\_view<>} 的操作
+\end{center}
+
+\mySubsubsection{14.7.3}{zip\_transform 视图}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{属性} & \textbf{说明} \\
+\midrule
+\endfirsthead
+\endhead
+适配器 & \code{std::views::zip\_transform()} \\
+类型 & \code{std::ranges::zip\_transform\_view<>} \\
+内容 & 多个范围对应元素的处理结果 \\
+元素类型 & 处理操作的返回类型 \\
+要求 & 至少为输入范围 \\
+类别 & 与传入范围相同,至多为随机访问 \\
+是否具有大小 & 作用于具有大小的范围时 \\
+是否为公共范围 & 视情形而定 \\
+是否为借用范围 & 否 \\
+缓存 & 无 \\
+可否 const 迭代 & 作用于可 const 迭代的范围时 \\
+const 传播 & 从不 \\
+\bottomrule
+\end{longtable}
+
+类模板 \inlcpp{std::ranges::zip_transform_view<>} 定义了一个视图:引用多个范围所有对应元素处理后的值。zip\_transform 视图的大小是所有底层范围中的最小大小。
+
+考虑下面的示例:
+
+\filename{ranges/ziptransformview.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <list>
+#include <ranges>
+#include <chrono>
+using namespace std::literals;
+
+int main()
+{
+  std::vector v1 = {1, 2, 3, 4, 5};
+  std::vector v2 = {4.4, 5.5, 6.6, 7.7};
+  std::println("v1: {::<3}", v1);
+  std::println("v2: {}", v2);
+
+  for (auto val : std::views::zip_transform(std::multiplies{}, v1, v2)) {
+    std::print("{:.2f} ", val);
+  }
+  std::println("");
+
+  std::list coll = {5ms, 3ms, 20ms};
+  std::println("\ncoll: {}", coll);
+
+  auto mult3 = [] (auto a, auto b, auto c) {
+                  return a * b * c;
+               };
+  for (auto val : std::views::zip_transform(mult3, v1, v2, coll)) {
+    std::print("{} ", val);
+  }
+  std::println("");
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+v1: [1 , 2 , 3 , 4 , 5             ]
+v2: [4.4, 5.5, 6.6, 7.7]
+4.40 11.00 19.80 30.80
+
+coll: [5ms, 3ms, 20ms]
+22ms 33ms 396ms
+\end{shell}
+
+与 zip 视图一样,我们处理所有底层范围的对应元素序列。传入范围的所有对应元素被传入一个变换操作,由后者处理出一个结果值。本例中,我们先把 \inlcpp{v1} 和 \inlcpp{v2} 的每一对对应元素相乘。于是视图产生:
+
+\begin{cpp}
+1 * 4.4              2 * 5.5             3 * 6.6              4 * 7.7
+\end{cpp}
+
+第二个循环把这些值与 \inlcpp{coll} 中对应的时长相乘:
+
+\begin{cpp}
+1 * 4.4 * 5ms       2 * 5.5 * 3ms        3 * 6.6 * 20ms
+\end{cpp}
+
+每个元素的类型是处理每个子序列的可调用对象所产生的类型。
+
+虽然技术上可行,但不应在变换内部修改元素。
+
+与 zip 视图一样,可以完全不传范围给 zip\_transform 视图。此时所得 zip\_transform 视图为空,因为没有元素被处理。传入的可调用对象仍需不接受参数,但永远不会被调用。
+
+\mySamllsection{zip\_transform 视图的类型}
+
+zip\_transform 视图可以、通常也应当用范围适配器创建:
+
+\begin{cpp}
+std::views::zip_transform(func, rg1, rg2, ...)
+\end{cpp}
+
+可以看到,zip 视图只能位于管道开头。
+
+与视图的惯例一致,zip\_transform 视图在内部把传入范围保存为视图(借助 \inlcpp{std::views::all()}):
+
+\begin{itemize}
+\item
+对传入的视图直接引用。
+
+\item
+对容器和其他非视图范围,间接引用:左值用 ref\_view,右值用 owning\_view。
+\end{itemize}
+
+例如:
+
+\begin{cpp}
+std::vector<std::string> vec;
+std::list<int> lst;
+...
+// zip_transform view of ref views to list and vector:
+std::views::zip_transform(func, lst, vec)
+// zip_transform view of owning views to list and vector:
+std::views::zip_transform(func, std::move(lst), std::move(vec))
+// zip_transform view to iota and repeat view:
+std::views::zip_transform(func, std::views::iota(1,9), std::repeat(17,4))
+\end{cpp}
+
+因此,只要传入范围有效,zip\_transform 视图就有效(除非传入临时容器,此时容器被移入一个 owning 视图)。
+
+也可以不用范围适配器初始化 zip\_transform 视图:
+
+\begin{cpp}
+std::vector<int> vec;
+std::list<std::string> lst;
+...
+std::ranges::zip_transform_view v{func, lst, vec};
+\end{cpp}
+
+作为特例,可以完全不传范围,此时初始化一个空视图。
+
+\mySamllsection{zip\_transform 视图元素的类型}
+
+每个元素的类型是元素变换回调所返回的类型。
+
+\mySamllsection{zip\_transform 视图的特殊特征}
+
+zip\_transform 视图提供自己的迭代器,类别与底层范围相同。
+
+\mySamllsection{zip\_transform 视图的接口}
+
+表 14.14 列出了 zip\_transform 视图的 API。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+zip\_transform\_view v\{\} & 引用默认构造范围的 zip\_transform\_view \\
+zip\_transform\_view v\{func, rg1, rg2, ...\} & 把 func 应用于 rg1、rg2……对应元素的 zip\_transform\_view \\
+v.begin() & 返回 begin 迭代器 \\
+v.end() & 返回哨兵(end 迭代器) \\
+v.cbegin() & 返回常量 begin 迭代器 \\
+v.cend() & 返回常量哨兵(end 迭代器) \\
+v.empty() & 返回 v 是否为空(所有范围支持时可用) \\
+if (v) & 若非空则为 true(\inlcpp{empty()} 已定义时可用) \\
+v.size() & 返回元素个数(仅引用具有大小的范围时可用) \\
+v.front() & 返回第一个元素(所有范围前向时可用) \\
+v.back() & 返回最后一个元素(所有范围双向且为公共范围时可用) \\
+v[idx] & 返回第 idx 个元素(所有范围支持随机访问时可用) \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 14.14 类 \code{std::ranges::zip\_transform\_view<>} 的操作
+\end{center}
+
+\mySubsubsection{14.7.4}{cartesian\_product 视图}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{属性} & \textbf{说明} \\
+\midrule
+\endfirsthead
+\endhead
+适配器 & \code{std::views::cartesian\_product()} \\
+类型 & \code{std::ranges::cartesian\_product\_view<>} \\
+内容 & 底层范围元素的所有排列 \\
+元素类型 & 含各范围被引用元素的 \code{std::tuple<>} \\
+要求 & 第一个为输入范围,其余为前向范围 \\
+类别 & 传入范围中最好的类别,至多为随机访问 \\
+是否具有大小 & 仅当全部作用于具有大小的范围时 \\
+是否为公共范围 & 第一个范围为公共范围,或具有大小且支持随机访问时 \\
+是否为借用范围 & 否 \\
+缓存 & 无 \\
+可否 const 迭代 & 作用于可 const 迭代的范围时 \\
+const 传播 & 从不(元素 const 失效) \\
+\bottomrule
+\end{longtable}
+
+类模板 \inlcpp{std::ranges::cartesian_product_view<>} 定义了一个视图:引用多个范围元素所有组合的元组。
+
+下面是一个使用 cartesian\_product 视图的完整示例程序:
+
+\filename{ranges/cartesianproductview.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <list>
+#include <ranges>
+
+int main()
+{
+  std::vector<std::string> rg1{"tic", "tac", "toe"};
+  std::vector rg2{1, 2};
+  std::list rg3{'x', 'y', 'z'};
+
+  std::println("{}", rg1);
+  std::println("{}", rg2);
+  std::println("{}", rg3);
+
+  for (auto[v, s, c] : std::views::cartesian_product(rg1, rg2, rg3)) {
+    std::println("{}:{}:{}", v, s, c);
+  }
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+["tic", "tac", "toe"]
+[1, 2]
+['x', 'y', 'z']
+
+tic:1:x
+tic:1:y
+tic:1:z
+tic:2:x
+tic:2:y
+tic:2:z
+tac:1:x
+tac:1:y
+tac:1:z
+tac:2:x
+tac:2:y
+tac:2:z
+toe:1:x
+toe:1:y
+toe:1:z
+toe:2:x
+toe:2:y
+toe:2:z
+\end{shell}
+
+可以看到,最后一个范围执行嵌套循环中的内层排列。
+
+每个元素的类型是一个 \inlcpp{std::tuple<>},含各底层范围的一个元素引用。
+
+注意,声明 \inlcpp{auto[a, b, c]} 使用了 C++17 引入的结构化绑定特性,可直接访问每个元素。也可以像下面这样用 \inlcpp{std::get<>()} 访问元组元素:
+
+\begin{cpp}
+for (auto elem : std::ranges::cartesian_product_view{rg1, rg2, rg3}) {
+  std::cout << std::get<0>(elem) << ':' << std::get<1>(elem)
+                                      << ':' << std::get<2>(elem) << '\n';
+}
+\end{cpp}
+
+只要底层范围元素可变,元素就可以被修改。这意味着会遇到引用元素的相关问题。
+
+\mySamllsection{cartesian\_product 视图的类型}
+
+cartesian\_product 视图也可以、通常也应当用范围适配器创建:
+
+\begin{cpp}
+std::views::cartesian_product(rg)
+\end{cpp}
+
+与视图的惯例一致,cartesian\_product 视图在内部把传入范围保存为视图(借助 \inlcpp{std::views::all()}):
+
+\begin{itemize}
+\item
+对传入的视图直接引用。
+
+\item
+对容器和其他非视图范围,间接引用:左值用 ref\_view,右值用 owning\_view。
+\end{itemize}
+
+例如,下面代码把 \inlcpp{v} 初始化为:一个 ref 视图到向量、一个 owning 视图到链表、以及一个 iota 视图的 cartesian\_product 视图:
+
+\begin{cpp}
+std::vector<int> vec;
+...
+auto v = std::views::cartesian_product(vec,
+                                       std::list<int>{1, 2},
+                                       std::views::iota(1,4));
+\end{cpp}
+
+因此,只要传入范围有效,cartesian\_product 视图就有效(除非传入临时容器,此时容器被移入一个 owning 视图)。
+
+视图的类型是 \inlcpp{std::ranges::cartesian_product_view<>},模板形参是底层视图的类型。
+
+也可以不用范围适配器初始化 cartesian\_product 视图:
+
+\begin{cpp}
+std::ranges::cartesian_product_view{rg1, rg2, rg3}
+\end{cpp}
+
+\mySamllsection{警惕:带移动语义元素的范围}
+
+不要把 cartesian\_product 视图用于元素具有移动语义的范围(临时范围可以)。由于除第一个范围外的其余范围都会被多次处理,它无法工作:
+
+\begin{cpp}
+std::vector<std::string> coll1{"X", "Y"};
+std::vector<std::string> coll2{"A", "B"};
+std::vector<std::string> coll3{"1", "2"};
+auto vecCP = std::views::cartesian_product(coll1 | std::views::as_rvalue,
+                                           coll2 | std::views::as_rvalue,
+                                           coll3 | std::views::as_rvalue)
+               | std::ranges::to<std::vector>();
+std::println("{}", vecCP);
+\end{cpp}
+
+这段代码输出如下:
+
+\begin{shell}
+[("X", "A", "1"), ("", "", "2"), ("", "B", ""), ("", "", ""), ("Y", "", ""),
+ ("", "", ""), ("", "", ""), ("", "", "")]
+\end{shell}
+
+\mySamllsection{cartesian\_product 视图的范围适配器}
+
+如前所述,每个元素的类型是一个 \inlcpp{std::tuple<>},含各底层范围的一个元素。排列把最后一个范围作为内层循环,第一个范围作为外层循环。
+
+\mySamllsection{cartesian\_product 视图元素的类型}
+
+每个元素的确切类型是一个 \inlcpp{std::tuple<>},含所有底层范围的引用类型。这对元素的读写都有巨大影响,由此得到以下准则:
+
+\begin{itemize}
+\item
+范围元素使用 \inlcpp{auto} 或正确类型(带引用)。
+
+\item
+把元素整体声明为引用没有收益。
+
+\item
+把元素声明为 const 不起作用。
+\end{itemize}
+
+下面的示例展示了 cartesian\_product 视图的正确元素类型:
+
+\begin{cpp}
+std::vector<std::string> rg1{"tic", "tac", "toe"};
+std::vector rg2{1, 2};
+std::list rg3{'x', 'y', 'z'};
+
+for (std::tuple<std::string&, int&, char&> elem
+      : std::views::cartesian_product(rg1, rg2, rg3)) {
+  ...
+}
+\end{cpp}
+
+每个值都是底层范围元素的引用,这样处理范围中的元素时不会复制它们。然而,这也意味着把元素声明为(const)引用并没有收益。使用 \inlcpp{auto} 时同样如此:
+
+\begin{cpp}
+for (auto elem : std::views::cartesian_product( ... )) ...               // good performance
+for (const auto& elem : std::views::cartesian_product( ... )) ... // not better
+\end{cpp}
+
+如果不使用 \inlcpp{auto},务必确保元素类型正确:不要忘记指定对底层元素使用引用。若遗漏引用,每个元素都会被复制,带来性能损失:
+
+\begin{cpp}
+std::vector<std::string> rg1{"tic", "tac", "toe"};
+std::vector rg2{1, 2};
+std::list rg3{'x', 'y', 'z'};
+
+for (std::tuple<std::string&, int&, char&> elem                           // OK
+      : std::views::cartesian_product( ... )) ...
+for (std::tuple<std::string, int, char> elem                              // BAD
+      : std::views::cartesian_product( ... )) ...
+\end{cpp}
+
+在第二个循环中,每个元素都被复制,可能导致循环花费的时间明显超过必要水平。
+
+\mySamllsection{使用 cartesian\_product 视图修改元素}
+
+只要底层范围元素可变,你总能修改 cartesian\_product 视图引用的元素;即使不用引用声明元素也是如此。由于元组内部使用指向底层元素的引用,每个 cartesian\_product 元素都是底层范围元素引用的组合:
+
+\begin{cpp}
+for (auto elem : std::views::cartesian_product(rg1, rg2, rg3)) {
+  std::get<1>(elem) += "*";         // OK: compiles and modifies elements of coll
+}
+\end{cpp}
+
+或使用结构化绑定:
+
+\begin{cpp}
+for (auto [a, b, c] : std::views::cartesian_product(rg1, rg2, rg3)) {
+  a += "*";                    // OK: compiles and modifies elements of coll
+}
+\end{cpp}
+
+cartesian\_product 视图是会遇到引用元素问题的视图之一:把元素声明为 const 并不能让元素变为 const,你仍然可以修改它们:
+
+\begin{cpp}
+for (const auto& elem : std::views::cartesian_product(rg1, rg2, rg3)) {
+  std::get<0>(elem) += "*";         // OOPS: still compiles and modifies (!!!)
+}
+\end{cpp}
+
+或:
+
+\begin{cpp}
+for (const auto& [a,b,c] : std::views::cartesian_product(rg1, rg2, rg3)) {
+  a += "*";                    // OOPS: still compiles and modifies (!!!)
+}
+\end{cpp}
+
+要避免意外修改元素,有两种选择:
+
+\begin{itemize}
+\item
+使用 as\_const 视图:
+\begin{cpp}
+for (auto elem : std::views::cartesian_product(rg1, rg2, rg3)
+                  | std::views::as_const) {
+  std::get<0>(elem) += "*";            // ERROR (good)
+}
+\end{cpp}
+
+\item
+用 const 引用完整限定元组成员。例如:
+\begin{cpp}
+using rg1ConstRefT = std::ranges::range_const_reference_t<decltype(rg1)>;
+using rg2ConstRefT = std::ranges::range_const_reference_t<decltype(rg2)>;
+using rg3ConstRefT = std::ranges::range_const_reference_t<decltype(rg3)>;
+for (std::tuple<rg1ConstRefT, rg2ConstRefT, rg3ConstRefT> elem
+      : std::views::cartesian_product(rg1, rg2, rg3)) {
+  std::get<0>(elem) += "*";          // ERROR (good)
+}
+\end{cpp}
+\end{itemize}
+
+\mySamllsection{cartesian\_product 视图的特殊特征}
+
+cartesian\_product 视图提供自己的迭代器,类别为底层范围提供的最好类别,但至多为随机访问。
+
+注意,只有第一个底层范围要么是公共范围,要么是具有大小的随机访问范围时,cartesian\_product 视图才是公共范围。
+
+\mySamllsection{cartesian\_product 视图的接口}
+
+表 14.15 列出了 cartesian\_product 视图的 API。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+cartesian\_product\_view v\{\} & 引用默认构造范围的 cartesian\_product\_view \\
+cartesian\_product\_view v\{rg1, rg2, ...\} & 组合 rg1、rg2……元素的 cartesian\_product\_view \\
+v.begin() & 返回 begin 迭代器 \\
+v.end() & 返回哨兵(end 迭代器) \\
+v.cbegin() & 返回常量 begin 迭代器 \\
+v.cend() & 返回常量哨兵(end 迭代器) \\
+v.empty() & 返回 v 是否为空(所有范围支持时可用) \\
+if (v) & 若非空则为 true(所有范围都定义 \inlcpp{empty()} 时可用) \\
+v.size() & 返回元素个数(所有范围都具有大小时可用) \\
+v.front() & 返回第一个元素(所有范围前向时可用) \\
+v.back() & 返回最后一个元素(所有范围双向且为公共范围时可用) \\
+v[idx] & 返回第 idx 个元素(所有范围支持随机访问时可用) \\
+v.data() & 指向元素内存的原生指针(所有元素位于连续内存时可用) \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 14.15 类 \code{std::ranges::cartesian\_product\_view<>} 的操作
+\end{center}

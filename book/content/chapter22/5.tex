@@ -1,0 +1,33 @@
+% 原文标题: 22.5 Enum Helper std::to_underlying()
+
+有时需要把一个枚举值转换为其底层整数类型。为此通常使用 \inlcpp{static_cast<>}。例如:
+
+\begin{cpp}
+enum class Status { open, atwork, done = 9 };
+...
+void processStatus(Status stat)
+{
+   ...
+  storeStatusValue(static_cast<int>(stat));                     // 传入底层 int 值
+   ...
+}
+\end{cpp}
+
+这样写的可读性不佳,因为为什么使用强制转换并不总是显而易见;而且一旦底层类型发生变化(例如变为 long 或某种无符号类型),强制转换就可能出问题。
+
+借助新的库辅助函数 \inlcpp{std::to_underlying()},可以写出可读性良好、且工作正常的代码:
+
+\begin{cpp}
+#include <utility>
+
+enum class Status { open, atwork, done = 9 };
+...
+void processStatus(Status stat)
+{
+   ...
+  storeStatusValue(std::to_underlying(stat));           // 传入底层值
+   ...
+}
+\end{cpp}
+
+可以看到,\inlcpp{std::to_underlying()} 定义在头文件 \inlcpp{<utility>} 中。该函数可在编译期使用。

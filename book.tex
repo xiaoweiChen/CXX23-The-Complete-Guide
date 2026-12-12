@@ -1,0 +1,34 @@
+
+%\special{dvipdfmx:config z 0} %取消PDF压缩, 加快速度, 最终版本生成的时候最好把这句话注释掉
+
+%实用的工具宏包 syntonly。加载这个宏包后, 在导言区使用 \syntaxonly 命令, 可令 LATEX 编译后不生成 DVI 或者 PDF 文档, 只排查错误, 编译速度会快不少：
+%\usepackage{syntonly}
+%\syntaxonly
+
+% 配置文件集中放在字体目录，并保持宏包原有的加载顺序。
+\makeatletter
+\declare@file@substitution{fontspec.cfg}{book/fonts/fontspec.cfg}
+\makeatother
+\ExplSyntaxOn
+\AddToHook{package/ctexhook/after}
+  {
+    \cs_new_eq:NN \book_ctex_file_input:n \ctex_file_input:n
+    \cs_set_protected:Npn \ctex_file_input:n #1
+      {
+        \str_if_eq:nnTF {#1} {ctex.cfg}
+          { \book_ctex_file_input:n {book/fonts/ctex.cfg} }
+          { \book_ctex_file_input:n {#1} }
+      }
+  }
+\ExplSyntaxOff
+
+\include{book/ccs.tex}
+
+\begin{document}
+\begin{sloppypar} %latex中一行文字出现溢出问题的解决方法
+%\maketitle
+
+\subfile{book/index.tex}
+
+\end{sloppypar}
+\end{document}

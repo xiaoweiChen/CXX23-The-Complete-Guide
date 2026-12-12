@@ -1,0 +1,287 @@
+% 原文标题: 13.5 The Filter View Fiasco
+
+问题最多的 C++ 视图是 filter 视图。遗憾的是,过滤是处理集合数据时非常基础的操作。因此,在使用 filter 视图之前,请务必仔细阅读本节。
+
+\mySubsubsection{13.5.1}{Filter 视图惨败的简单示例}
+
+一个非常简短的示例同时使用 C++20 和 C++23 视图,用以说明 filter 视图即使简单使用也可能变得多么致命。
+
+\mySamllsection{从正常行为开始……}
+
+先看一个程序:它按逆序把一些短字符串(长度小于 6)从一个集合移动到另一个集合:
+
+\filename{ranges/filterfiasco1.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <array>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::array<std::string, 4> coll{"Amsterdam", "Rome", "Cologne", "NY"};
+  std::println("coll: {}\n", coll);
+
+  // move short strings in reverse order to another container:
+  auto small = [](const auto& s) { return s.size() <= 5; };
+  auto sub = coll | std::views::filter(small)           // short strings of coll
+                  | std::views::reverse                 // in reverse order
+                  | std::views::as_rvalue               // move them
+                  | std::ranges::to<std::vector>();     // into a vector
+
+  std::println("coll: {}", coll);
+  std::println("sub: {}", sub);
+}
+\end{cpp}
+
+到目前为止,这个程序具有良好定义的行为,工作正常。输出如下:
+
+\begin{shell}
+coll: ["Amsterdam", "Rome", "Cologne", "NY"]
+
+coll: ["Amsterdam", "", "Cologne", ""]
+sub: ["NY", "Rome"]
+\end{shell}
+
+借助 \inlcpp{std::ranges::to<>()},程序把两个短字符串 "Rome" 和 "NY" 按逆序从 \inlcpp{coll} 移动到新向量 \inlcpp{sub}。移动之后,\inlcpp{coll} 中被移走的字符串变为空。
+
+\mySamllsection{……转向糟糕行为……}
+
+现在把 filter 的谓词改成相反的:不再移动短字符串,而是把长字符串(长度大于等于 6)从 \inlcpp{coll} 移动到 \inlcpp{sub}:
+
+\filename{ranges/filterfiasco2.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <array>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::array<std::string, 4> coll{"Amsterdam", "Rome", "Cologne", "NY"};
+  std::println("coll: {}\n", coll);
+
+  // move long strings in reverse order to another container:
+  auto large = [](const auto& s) { return s.size() > 5; };        // changed
+  auto sub = coll | std::views::filter(large)           // long strings of coll
+                  | std::views::reverse                 // in reverse order
+                  | std::views::as_rvalue               // move them
+                  | std::ranges::to<std::vector>();     // into a vector
+
+  std::println("coll: {}", coll);
+  std::println("sub: {}", sub);
+}
+\end{cpp}
+
+出人意料的是,程序不再正确工作。输出如下:
+
+\begin{shell}
+coll: ["Amsterdam", "Rome", "Cologne", "NY"]
+
+coll: ["Amsterdam", "Rome", "", "NY"]
+sub: ["Cologne"]
+\end{shell}
+
+"Amsterdam" 虽然是长字符串,却没有从 \inlcpp{coll} 移动到 \inlcpp{sub}。
+
+这种行为是一个相当可疑的设计所导致的后果。当使用 filter 视图修改元素时,只有在修改不会破坏 filter 谓词、或者每个被修改元素只被求值一次的情况下,它才能正确工作。否则你就会遇到未定义行为,并可能带来致命后果。
+
+不过,这种 filter 用法既属于破坏性修改、被修改元素又被多次求值,这一点并不明显:
+
+\begin{itemize}
+\item
+我们之所以有修改,是因为使用 as\_rvalue 视图移动匹配元素。注意,在这种情况下移动不只是一次被优化的读操作。
+
+\item
+修改破坏了谓词:移动之后,\inlcpp{coll} 中被移走的元素变为空,不再是长字符串。
+
+\item
+reverse 视图在内部会多次处理元素。它无法简单地逐个元素回退,因为其 \inlcpp{begin()}(位于底层 \inlcpp{end()} 之前)与 \inlcpp{end()}(位于底层 \inlcpp{begin()} 之前)之间存在差一差异。如果没有 reverse 视图,这个示例就能正常工作。
+\end{itemize}
+
+换言之,前一个版本(移动短字符串)之所以有良好定义,仅仅是因为短字符串被移走后留下的空字符串长度为 0,仍然属于短字符串。
+
+这个示例表明,代码是良好定义还是已被破坏,可能取决于元素和谓词的具体值。因此,这个问题无法在编译期处理。相应地,由应用程序员负责确保用 filter 视图做的修改是合法的。
+
+这第二个版本已经表明 filter 视图的使用有多么脆弱、设计有多么可疑。像这样出乎意料的行为,会给普通程序员带来难以置信的困惑和挫败。由于问题极不明显,程序员会疑惑自己到底哪里做错了。然而,情况还会更糟。
+
+\mySamllsection{……转向程序异常终止……}
+
+再修改城市底层范围中的一个元素:把 "NY" 改成 "New York":
+
+\filename{ranges/filterfiasco3.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <array>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::array<std::string, 4> coll{"Amsterdam", "Rome", "Cologne", "New York"};
+  std::println("coll: {}\n", coll);
+
+  // move long strings in reverse order to another container:
+  auto large = [](const auto& s) { return s.size() > 5; };
+  auto sub = coll | std::views::filter(large)           // long strings of coll
+                  | std::views::reverse                 // in reverse order
+                  | std::views::as_rvalue               // move them
+                  | std::ranges::to<std::vector>();     // into a vector
+
+  std::println("coll: {}", coll);
+  std::println("sub: {}", sub);
+}
+\end{cpp}
+
+启动这个程序,行为再次变化。你会得到类似这样的结果:
+
+\begin{shell}
+coll: ["Amsterdam", "Rome", "Cologne", "New York"]
+...
+Abnormal program termination
+\end{shell}
+
+我们仍然处于未定义行为之中,所以这段代码同样是编程错误。不过在这个具体案例中,后果严重得多:我们现在得到程序异常终止(核心转储)。
+
+造成这种行为的原因是:逆序迭代并没有停在 \inlcpp{coll} 的开头。它继续越过 \inlcpp{coll} 的开头进行逆序迭代,效果是移动 \inlcpp{coll} 之前存放的内存,直到用到不允许使用的内存。
+
+是的,这个循环会修改其他对象的内存,只是这些对象恰好被放在底层范围附近。我们只是“幸运地”通过程序异常终止看到了问题。
+
+遗憾的是,情况还可能更糟。
+
+\mySamllsection{……转向破坏其他对象的致命行为……}
+
+最后,我们增加一个 take 视图,限制迭代在处理完四个长字符串后停止:
+
+\filename{ranges/filterfiasco4.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <array>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  const std::array<std::string, 4> data{"Berlin", "Rio", "Bengaluru", "Sydney"};
+
+  std::array<std::string, 4> coll{"Amsterdam", "Rome", "Cologne", "New York"};
+  std::println("coll: {}\n", coll);
+
+  // move long strings in reverse order to another container:
+  auto large = [](const auto& s) { return s.size() > 5; };
+  auto sub = coll | std::views::filter(large)           // long strings of coll
+                  | std::views::take(4)                 // at most 4 elements
+                  | std::views::reverse                 // in reverse order
+                  | std::views::as_rvalue               // move them
+                  | std::ranges::to<std::vector>();     // into a vector
+
+  std::println("coll: {}", coll);
+  std::println("sub: {}", sub);
+  std::println("data: {}", data);
+}
+\end{cpp}
+
+注意,我们还在操作的集合前面放了另一个 const 字符串数组 \inlcpp{data},它与程序其余部分毫无关系。
+
+尽管如此,程序仍具有未定义行为,确切行为取决于平台。不过这一次我们可能不会得到异常终止,因为操作受到了限制。最终行为各不相同,但在一个主要平台(gcc)上输出如下:
+
+\begin{shell}
+coll: ["Amsterdam", "Rome", "Cologne", "New York"]
+
+coll: ["", "Rome", "Cologne", ""]
+sub: ["New York", "Amsterdam", "Bengaluru"]
+data: ["Berlin", "Rio", "", "Sydney"]
+\end{shell}
+
+不仅 "Cologne" 没有被移动(注意在第二个版本中,没有被移动的是 "Amsterdam"),而且得到的向量 \inlcpp{sub} 中突然出现了一个全新的字符串:"Bengaluru"。显然,这个字符串是从在 \inlcpp{coll} 之前初始化的 const 集合 \inlcpp{data} 中窃取来的。事实上,打印 \inlcpp{data} 可以看到这个元素已被移走,尽管 \inlcpp{data} 是 const,且与其余代码毫无关系。
+
+这种致命的运行期错误简直是一场噩梦。根据所用的具体值,我们要么得到良好定义的行为,要么遇到未定义行为;而未定义行为可能正常工作、不能工作、中止程序,或破坏其他对象的内存。
+
+\mySubsubsection{13.5.2}{为什么会有 Filter 视图惨败?}
+
+这个示例表明:在视图库的设计中,安全性和成熟度并没有达到一种自解释技术、让普通程序员易于使用所应有的水平。面向大众的库,组合应当直接可用(或在关键情形下无法编译)。然而,范围库的设计方式使得:视图的一种有用组合(这里是 filter、reverse 和 as\_rvalue)有时工作正常,有时却导致意外的致命运行期错误。缺陷不会比这更严重了。
+
+注意,filter 视图的这种行为并非不可避免。造成这场噩梦的唯一原因,是要支持 filter 与 reverse 以及其他多次遍历一起使用的用例。如果没有这一支持,filter 视图本可以被设计成要么始终按预期工作,要么编译失败。
+
+这就引出一个问题:为什么 C++ 标准委员会不修复这一设计,以保护程序员免受意外的致命运行期错误?修复本可以非常简单:只需禁用 filter 视图与 reverse 或多次遍历一起使用的编译(或者只允许只读元素访问)。然而,负责这个库的专家认为,支持过滤后的多次遍历,比保护程序员免受致命运行期错误更重要;而且他们期望程序员在使用 filter 视图时了解这一设计的陷阱。
+
+\mySubsubsection{13.5.3}{Filter 视图惨败的后果}
+
+如前所述,在以下情况下使用 filter 视图是麻烦的来源,并且可能极其危险:
+
+\begin{itemize}
+\item
+元素被修改;并且
+\item
+元素被求值多次。
+\end{itemize}
+
+首先,显而易见的准则很简单:由于 filter 视图同时也是缓存视图(在更安全的 filter 设计中这一点也并非必要),使用 filter 视图时应当尽可能防御性地编程。这意味着:
+
+\begin{itemize}
+\item
+临时使用 filter 视图。不要预先初始化一个带 filter 视图的视图/管道,留到以后使用。
+
+\item
+filter 视图只使用一次。绝不用它遍历两遍或更多遍。
+
+\item
+使用 filter 视图期间或两次使用之间,不要修改元素。
+
+\item
+使用 filter 视图期间,不要移动元素。
+
+\item
+使用 filter 视图时不要逆序遍历。
+
+\item
+不要在并发代码中使用 filter 视图。
+\end{itemize}
+
+听起来简单,但上面的示例表明,有时遵循这些准则并不容易:
+
+\begin{itemize}
+\item
+首先,这意味着使用 filter 视图“修复破损元素”时必须小心。用 filter 找出有问题的元素并修复该问题这一关键用例,可能具有未定义行为。
+
+即使是下面这样的代码也能正常工作,但在 C++20 和 C++23 中形式上具有未定义行为:\footnote{感谢 Patrice Roy 提供这个例子。}
+
+\begin{cpp}
+// as a shaman:
+for (auto& m : monsters | std::views::filter(isDead)) {
+  m.resurrect(); // undefined behavior in C++20/C++23 because the monster is no longer dead
+  m.burn();      // OK (provided the monster is still dead)
+}
+\end{cpp}
+
+自 C++26 起,只要确保元素不被求值两次,这段代码就是没问题的。不过如上所见,如果多次遍历或使用来回移动的视图,就会出现真正的问题。因此,务必确保只遍历一次,并且不使用来回移动的视图。做错了就会得到运行期错误。这意味着作为程序员,你必须极其小心;程序出错就是程序员的责任。
+
+\item
+有时并不容易看出一次处理是否会修改元素,和/或它是否属于多次遍历。我们的示例代码就是一个完美的例子:
+
+\begin{itemize}
+\item
+程序员通常认为“移动”对被复制的数据是一种相当安全的优化。然而,把移动与 filter 视图结合使用(借助 as\_rvalue 视图)并不安全,因为从复制切换到移动会把读访问变成写访问,这正是 filter 的麻烦来源。\footnote{as\_rvalue 视图最初提议的名字就叫 move,听起来和 move 一样安全。谢天谢地,C++ 标准委员会接受了我改名的提议。}
+
+\item
+reverse 视图(C++20 引入)听起来像是一次从后向前的单遍遍历。然而,它在内部会来回移动,因为底层范围的末尾(最后一个元素之后的位置)与逆序遍历的开头(最后一个元素)之间存在差一错误。
+\end{itemize}
+\end{itemize}
+
+局面也很糟糕,因为我们定义视图的地方,可能与我们(结合其他视图)使用视图的地方完全解耦。处理范围/视图元素的通用代码,可能不知道一个视图/管道是如何初始化的。这意味着在通用代码中使用 filter 视图是高度脆弱的。
+
+\mySamllsection{结论}
+
+好消息是:读完本章后一切都没问题了,因为亲爱的读者们现在已经知道这些陷阱,不会再犯错了,对吧?至少这是把这个陷阱标准化的人们所期待的。当我抱怨这一设计时,他们告诉我正确的解决办法是把它教对。如果程序员仍然犯错,那是他们的责任。
+
+就我个人而言,看法略有不同。在我看来,filter 视图的设计者犯了一个严重的设计错误:他们为换取多一点能力,代价是引入一个会破坏主要基本用例、导致严重运行期错误的陷阱。他们认定:相比把这个陷阱带给数百万程序员,一个小小的限制更糟糕。\footnote{看到问题或落入这个陷阱时,欢迎提交缺陷报告来表达你的不满。专家们怀疑这些问题是否值得修复。}
+
+无论如何:如果你难以理解本节、以及使用视图(尤其是 filter 视图)的所有后果,建议很简单:要么完全不使用(filter)视图,要么祈祷。警告已经给过了。

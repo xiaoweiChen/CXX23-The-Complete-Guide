@@ -1,0 +1,502 @@
+% 原文标题: 13.4 const Correctness with Views
+
+使用视图时,const 的含义和用法也会成为问题:
+
+\begin{itemize}
+\item
+有些视图在 \inlcpp{const} 状态下无法使用。
+
+\item
+把视图声明为 const,const 性可能传播、也可能不传播到元素上。
+
+\item
+把元素声明为 const,并不一定意味着你不能修改它们的值。
+\end{itemize}
+
+针对后两个问题,C++23 引入了新的工具来确保视图及其元素真正为 const:
+
+\begin{itemize}
+\item
+视图现在提供 \inlcpp{cbegin()} 和 \inlcpp{cend()} 成员函数。
+
+\item
+新的 as\_const 视图可用于确保视图元素真正为 const。
+\end{itemize}
+
+本节详细讨论所有这些方面。
+
+\mySubsubsection{13.4.1}{视图与 const 的问题}
+
+C++ 支持 \inlcpp{const} 关键字。把某物声明为 const 应当保证你不能(意外地)修改它。为支持这一做法,设计良好的类应当对不会修改对象的操作用 const 标注(把它们声明为 const 成员函数,或把形参声明为 const)。
+
+对于数据集合(如容器),C++ 通过一些早已确立的重要模式落实了这一做法。
+
+\begin{itemize}
+\item
+当集合为 const 时,你可以对其只读遍历(当然,这不会改变程序状态)。
+
+\item
+像调用 \inlcpp{empty()} 这样的纯读访问,绝不会改变程序状态。
+
+\item
+通过使用 \inlcpp{cbegin()} 和 \inlcpp{cend()}(“const begin”和“const end”),你可以在遍历集合时确保元素为 const(因而不可修改)。
+
+\item
+当集合为 const 时,你不能修改元素。
+
+\item
+当集合的元素为 const 时,你不能修改它们的值。
+\end{itemize}
+
+所有这些模式都被某些视图破坏了。C++23 在这里提供了一些变通办法,但你必须知道问题所在以及如何修复它。
+
+一个致命的后果是:C++ 标准库的新组件开始放弃对 const 性原则的支持。例如,\inlcpp{std::print()} 和 \inlcpp{std::println()} 不再要求被打印的对象支持常量读访问(形参不再声明为 \inlcpp{const&})。
+
+下面我一步步详细说明。
+
+\mySubsubsection{13.4.2}{const 的传播}
+
+\inlcpp{const} 关键字用于确保数据不可修改。对对象而言,这通常意味着你不能修改其成员;对集合而言,则不能修改其元素。
+
+然而,当成员或元素引用对象之外的东西时,事情立刻变得棘手。通常你不能修改 const 对象拥有的成员/元素,但当 const 对象的成员/元素引用拥有自己生命周期、且可能被其他对象使用的对象时,const 性通常不会被传播。事实上,指针和引用都不传播 const 性。
+
+视图通常具有引用语义,行为类似指针。把视图设为 const,并不意味着元素变成 const。
+
+考虑下面的例子:
+
+\begin{cpp}
+void modifyElems(const auto& rg)         // note: collection rg is const here
+{
+  // iterate over all elements to modify them:
+  for (auto pos = rg.begin(); pos != rg.end(); ++pos) {
+    *pos = 0;   // example modification
+  }
+}
+
+std::vector data{1, 2, 3, 4, 5};
+
+modifyElems(data);                                  // compile-time ERROR
+modifyElems(data | std::views::take(3));            // OK: modifies first three elements
+\end{cpp}
+
+传入向量时,\inlcpp{rg} 被声明为 const 引用,也就被声明为 const 向量,其所有元素随之也是 const。一般而言,const 容器的元素是 const。
+
+对视图则未必如此。这里传入 take 视图时,const 性没有传播到被引用的元素。因此,试图修改通过 take 视图传入的向量元素可以编译通过并生效。如果 \inlcpp{take()} 传入更大的元素数量,所有元素都会被修改。
+
+注意,只有当底层范围具有可变元素时这才是问题。向 const 向量传入视图时,你不能修改元素:
+
+\begin{cpp}
+const std::vector cdata{1, 2, 3, 4, 5};
+
+modifyElems(cdata);                                 // ERROR
+modifyElems(cdata | std::views::take(3));           // ERROR
+\end{cpp}
+
+\mySamllsection{不传播 const 的视图}
+
+有些视图确实会传播 const:
+
+\begin{itemize}
+\item
+作用于右值(如临时范围)的视图会传播 const。
+
+\item
+自行生成元素的视图(如 iota 或 repeat 视图)从不允许代码修改元素。
+
+\item
+as\_const 视图使所有被引用元素变为只读。
+\end{itemize}
+
+当视图作用于右值(临时范围,或用 \inlcpp{std::move()} 标记的范围)时,它们会把范围移动到一个本地成员中,按规则该成员会传播 const。例如:
+
+\begin{cpp}
+std::vector data{1, 2, 3, 4, 5};
+modifyElems(data | std::views::take(3));                     // OK: modifies first three elements
+
+modifyElems(std::move(data) | std::views::take(3)); // ERROR: view on moved range
+modifyElems(getData() | std::views::take(3));       // ERROR: view on temporary range
+\end{cpp}
+
+记住,视图在左值和右值上创建的类型略有不同:
+
+\begin{itemize}
+\item
+左值范围(有名字的范围对象)上的视图,内部是“引用该范围的 ref-view 之上的视图”。
+
+\item
+右值范围(临时范围对象,或用 \inlcpp{std::move()} 标记的范围)上的视图,内部是“持有该范围的 owning-view 之上的视图”。
+\end{itemize}
+
+例如:
+
+\begin{cpp}
+std::vector<std::string> vec;
+...
+std::views::stride(vec, 3)                           // stride-view of ref-view to vector
+std::views::stride(std::move(vec), 3)                // stride-view of owning-view to vector
+\end{cpp}
+
+一般不能修改其元素的视图示例是 repeat 视图,它多次生成同一个值:
+
+\begin{cpp}
+modifyElems(std::views::repeat(7.7, 10));      // ERROR
+\end{cpp}
+
+\mySubsubsection{13.4.3}{如何强制 const 传播}
+
+出于安全和正确封装的考虑,确保集合的元素不可修改可能是有益甚至必要的。对容器,你只需把它们声明为 const 或用 const 引用;对视图,这种做法可能行不通。那么,如何确保视图(或可能是视图的通用范围)的元素不可修改?
+
+原则上,有多种方式可以确保集合的元素变为 const:
+
+\begin{itemize}
+\item
+可以使用 \inlcpp{cbegin()} 和 \inlcpp{cend()}。
+
+\item
+可以把元素声明为 const。
+
+\item
+可以使用 \inlcpp{as_const()}。
+\end{itemize}
+
+这些方法对视图同样可用。不过必须小心:对视图而言,这三种方法都有缺陷,代码并不总是按预期工作。是的,即使把视图元素声明为 const,也可能不如预期那样生效。正因如此,C++23 提供了 as\_const 视图作为确保元素不可修改的新方式。
+
+下面的小节详细说明。
+
+\mySamllsection{使用 cbegin() 和 cend()}
+
+在 C++11 中,为所有集合类型引入了成员函数 \inlcpp{cbegin()} 和 \inlcpp{cend()},用于在遍历元素时确保元素为 const。这些函数返回对应容器类型的 \inlcpp{const_iterator} 类型迭代器。
+
+自 C++14 起,C++ 还提供了工具函数 \inlcpp{std::cbegin()} 和 \inlcpp{std::cend()},可以把范围作为实参传入,甚至可用于原生数组。遗憾的是,设计这些工具函数时犯了一个错误:它们没有调用 \inlcpp{cbegin()}/\inlcpp{cend()} 成员函数,而是对 const 对象调用 \inlcpp{begin()}/\inlcpp{end()},假设结果相同。对容器而言这是成立的,因为每个 const 容器的元素都是 const;但对视图则不再如此,这意味着这些函数对视图不能正常工作。
+
+C++20 引入了新的范围工具 \inlcpp{std::ranges::cbegin()} 和 \inlcpp{std::ranges::cend()},遗憾的是又犯了同样的错误:它们没有调用 \inlcpp{cbegin()}/\inlcpp{cend()} 成员函数,而是对 const 对象调用 \inlcpp{begin()}/\inlcpp{end()},假设结果相同,而对视图并非如此。
+
+C++20 标准化时,这一混乱局面变得明显:有些视图有 \inlcpp{cbegin()}/\inlcpp{cend()} 成员函数且工作正常,另一些则没有。这意味着调用 \inlcpp{coll.cbegin()} 与调用 \inlcpp{std::cbegin(coll)} 或 \inlcpp{std::ranges::cbegin(coll)} 可能行为不同。然而,并没有去修复工具函数,而是先为 C++20 决定:任何视图都不应拥有 \inlcpp{cbegin()}/\inlcpp{cend()} 成员函数。\footnote{唯一例外是 \inlcpp{string_view},它来自 C++17,本来就有 \inlcpp{cbegin()} 和 \inlcpp{cend()},但其实并不真正需要,因为对该视图而言元素(字符)始终是 const。}
+
+C++20 不幸的现状是:使用迭代器时,没有简单办法确保视图元素为 const:
+
+\begin{cpp}
+rg.cbegin()                     // not supported in C++20 for views
+std::cbegin(rg)                 // broken in C++20 for some views
+std::ranges::cbegin(rg)         // broken in C++20 for some views
+\end{cpp}
+
+C++23 至少部分修复了这一局面:
+
+\begin{itemize}
+\item
+所有视图现在都有 \inlcpp{cbegin()}/\inlcpp{cend()} 成员函数,并包含成员类型 \inlcpp{const_iterator}。
+
+\item
+\inlcpp{std::ranges::cbegin()} 和 \inlcpp{std::ranges::cend()} 被修复为返回这些 \inlcpp{const_iterator} 类型。
+\end{itemize}
+
+不过注意,\inlcpp{std::cbegin()} 和 \inlcpp{std::cend()} 在 C++23 中并未修复。对视图而言,它们仍可能只让视图为 const,而不让元素为 const(除非视图作用于临时范围):\footnote{对 C++ 标准委员会中的范围专家来说,遗憾的是向后兼容比干净可用的代码更重要。}
+
+\begin{cpp}
+rg.cbegin()                     // supported for views since C++23
+std::cbegin(rg)                 // still broken for some views
+std::ranges::cbegin(rg)         // works fine for views since C++23
+\end{cpp}
+
+因此,在通用代码中应当始终优先使用 \inlcpp{std::ranges::cbegin()} 而非 \inlcpp{std::begin()}。一般而言,\inlcpp{std::ranges} 命名空间中的函数或函数对象,比 \inlcpp{std} 命名空间中既有的对应物工作得更好。
+
+\mySubsubsection{13.4.4}{声明元素 const 失效的情形}
+
+让集合/范围元素变为只读,最简单的办法大概就是把它们声明为 const。元素为 const 时,你不能修改其值。请注意:这又是一个被某些视图破坏的既有模式。
+
+\mySamllsection{带引用元素的视图中失效的 const}
+
+处理范围元素的常用方式是基于范围的 \inlcpp{for} 循环。该循环封装了从 \inlcpp{begin()} 到 \inlcpp{end()} 的一次迭代。调用
+
+\begin{cpp}
+for (Type elem : coll) {
+  ...    // process elem
+}
+\end{cpp}
+
+通常效果等同于:\footnote{基于范围的 \inlcpp{for} 循环的确切规范更复杂,但对这里的讨论已经足够。}
+
+\begin{cpp}
+auto end = coll.end();
+for (auto pos = coll.begin(); pos != end; ++pos) {
+  Type elem = *pos;
+  ...   // process elem
+}
+\end{cpp}
+
+你无法指定基于范围的 \inlcpp{for} 循环调用 \inlcpp{cbegin()}/\inlcpp{cend()}。不过可以把元素声明为 const,而通常的预期是:这能保证你不能修改它们的值:
+
+\begin{cpp}
+for (const auto& elem : coll) {
+  ...     // expectation is that you cannot modify elem
+}
+\end{cpp}
+
+然而,对某些视图,把元素声明为 const 并不能按预期生效。考虑下面的示例:
+
+\filename{ranges/elemconst.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::vector data{47, 11, 5};
+  std::println("data: {}", data);
+
+  // iterating over the vector elements using a take view:
+  for (const auto& val : data | std::views::take(5)) {
+    // val is: const int&
+    std::println("- process: {}", val);                // OK: read access
+    // val *= 10;                                      // ERROR: no write access
+  }
+  std::println("data: {}", data);
+
+  // iterating over the vector elements using a view to enumerate them:
+  for (const auto& elem : data | std::views::enumerate) {
+    // elem is: const std::tuple<long,int&>&
+    std::println("- process: {}", std::get<1>(elem));   // OK: read access
+    std::get<1>(elem) *= 10;                            // OOPS: write access works
+  }
+  std::println("data: {}", data);
+
+  // iterating over the vector elements using a view to enumerate them:
+  for (const auto& [idx,val] : data | std::views::enumerate) {
+    // val is: int&
+    static_assert(std::same_as<decltype(val),int&>);
+    std::println("- process: {}", val);   // OK: read access
+    val *= 10;                            // OOPS: write access works
+  }
+  std::println("data: {}", data);
+}
+\end{cpp}
+
+程序的输出如下:
+
+\begin{shell}
+data: [47, 11, 5]
+- process: 47
+- process: 11
+- process: 5
+data: [47, 11, 5]
+- process: 47
+- process: 11
+- process: 5
+data: [470, 110, 50]
+\end{shell}
+
+在第一个基于范围的 \inlcpp{for} 循环中,\inlcpp{val} 被声明为底层范围对应元素的 const 引用。试图修改被引用元素会导致编译期错误:
+
+\begin{cpp}
+for (const auto& val : data | std::views::take(5)) {
+  // val is: const int&
+  std::println("- process: {}", val);                             // OK: read access
+  val *= 10;                                                      // ERROR: no write access
+}
+\end{cpp}
+
+在第二个基于范围的 \inlcpp{for} 循环中,枚举视图的元素也被声明为 const 引用。然而,这些元素是元组,由一个 long 类型下标和一个指向底层元素的引用组成。按规则,引用成员不传播 const。\footnote{一般而言,const 不会传播给引用成员,这一点有时被视为 C++ 整体的设计失误;但现在再改已经太晚了。}因此,尽管元组是 const,被引用元素的值仍然可变:
+
+\begin{cpp}
+for (const auto& elem : data | std::views::enumerate) {
+  // elem is: const tuple<long,int&>&
+  std::println("- process: {}", std::get<1>(elem));                // OK: read access
+  std::get<1>(elem) *= 10;                                         // OOPS: write access works
+}
+\end{cpp}
+
+如果对元组使用结构化绑定(C++17 引入),效果相同:
+
+\begin{cpp}
+for (const auto& [idx,val] : data | std::views::enumerate) {
+  // val is: int&
+  std::println("- process: {}", val);                      // OK: read access
+  val *= 10;                                               // OOPS: write access works
+}
+\end{cpp}
+
+再次注意区别:
+
+\begin{itemize}
+\item
+元素直接引用底层范围的基础视图,会传播 const。
+
+\item
+元素持有多个值(无论是元组还是子视图)的视图,不传播 const。
+\end{itemize}
+
+元组元素是否声明为引用,并不影响这一点。对元素持有引用的视图,把整个元组 \inlcpp{elem} 声明为引用还是值,并没有实质区别。由于元组成员是引用,复制元组也不会带来明显的性能损失,且副本引用的是同一批对象。在所有这些视图中,const 都无法保证你不能再修改底层集合中的元素。例如:
+
+\begin{cpp}
+std::vector<std::string> coll{"tic", "tac", "toe"};
+
+for (auto elem : coll | std::views::enumerate) ...        // can modify coll elements
+for (auto& elem : coll | std::views::enumerate) ...       // can modify coll elements
+for (const auto elem : coll | std::views::enumerate) ...   // can modify coll elements
+for (const auto& elem : coll | std::views::enumerate) ... // can modify coll elements
+\end{cpp}
+
+如果对元组元素使用结构化绑定(C++17 引入),也会出现同样行为:
+
+\begin{cpp}
+for (const auto& [idx, val] : data | std::views::enumerate) {
+  val *= 10;                     // OOPS: referred data element is not const
+}
+\end{cpp}
+
+注意,当视图的元素是子视图时,const 同样不传播。考虑下面的示例:
+
+\filename{ranges/chunkconst.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::vector<std::string> coll{"tic", "tac", "toe", "42", "end"};
+  std::println("{}", coll);
+
+  // split into sub-views of 2 elements (last may have less):
+  const auto cv = coll | std::views::chunk(2);                  // const not propagated
+
+  for (const auto& sub : cv) {                                  // const not propagated
+    // modify first element of each subview:
+    std::println("- process {}", sub);
+    sub.front() += '*';           // OOPS: compiles and modifies elements of coll
+  }
+  std::println("{}\n", coll);
+}
+\end{cpp}
+
+在视图中使用这些 const 时,都没有把 \inlcpp{coll} 中的元素变成 const。程序输出如下:
+
+\begin{shell}
+["tic", "tac", "toe", "42", "end"]
+- process ["tic", "tac"]
+- process ["toe", "42"]
+- process ["end"]
+["tic*", "tac", "toe*", "42", "end*"]
+\end{shell}
+
+一般而言,所有带有引用元素(元组或子视图)的视图都有这个问题。表 13.2 列出了这些视图。对它们而言,把元素声明为 const 并不能阻止你修改其值。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.30\textwidth}>{\raggedright\arraybackslash}p{0.46\textwidth}>{\raggedright\arraybackslash}p{0.18\textwidth}}
+\toprule
+\textbf{视图} & \textbf{效果} & \textbf{版本} \\
+\midrule
+\endfirsthead
+\endhead
+enumerate & 所有元素及其下标的元组 & C++23 \\
+adjacent & 所有 num 个元素子序列的元组 & C++23 \\
+zip & 多个范围对应元素的元组 & C++23 \\
+cartesian\_product & 多个范围元素所有排列的元组 & C++23 \\
+chunk & num 个连续元素的子视图 & C++23 \\
+chunk\_by & 具有相同特征的连续元素的子视图 & C++23 \\
+split & 按指定值拆分后元素的子视图 & C++20 \\
+lazy\_split & 同样适用,且可用于输入范围和常量范围 & C++20 \\
+slide & 所有 num 个元素子序列的子视图 & C++23 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 13.2 元素 const 不起作用的视图
+\end{center}
+
+\mySamllsection{如何确保不能修改视图元素}
+
+要以底层被引用元素不可修改的方式声明视图元素,可以把被引用元素完整限定为 const 引用。对元组,写法可能如下:
+
+\begin{cpp}
+std::vector<std::string> coll{"tic", "tac", "toe"};
+for (std::tuple<int, const std::string&> elem : coll | std::views::enumerate) {
+  ...
+}
+\end{cpp}
+
+如果不知道底层范围元素的类型,可以使用新的范围工具 \inlcpp{std::ranges::range_const_reference_t<>}:
+
+\begin{cpp}
+using collConstRefT = std::ranges::range_const_reference_t<decltype(range)>;
+for (std::tuple<int, collConstRefT> elem : coll | std::views::enumerate) {
+  std::get<1>(elem) += "*";         // ERROR (good)
+}
+\end{cpp}
+
+对于更通用、不知道元素是值、元组还是子视图的代码,这种做法行不通。这种情况下可以使用另一种选择,而且使用起来容易得多:使用 as\_const 视图。
+
+\mySamllsection{使用 as\_const 视图}
+
+自 C++23 起,有一种让所有元素变为 const 的替代方案:as\_const 视图。它可以作为管道中的一个组件。例如:
+
+\begin{cpp}
+std::vector<std::string> coll{"tic", "tac", "toe"};
+
+for (auto elem : coll | std::views::enumerate | std::views::as_const) {
+  std::get<1>(elem) += "*";      // ERROR (good)
+}
+\end{cpp}
+
+使用 as\_const 视图的效果是:视图内部的元素为 const。这意味着 \inlcpp{elem} 是一个元组,其第二个元素/成员以 \inlcpp{const&} 声明:
+
+\begin{cpp}
+static_assert(std::same_as<decltype(std::get<1>(elem)),
+                            const std::string&>);
+\end{cpp}
+
+要在一个针对范围的通用函数内部确保元素不可修改,可以这样使用该视图:
+
+\begin{cpp}
+void ensureNotToModifyElements(auto&& rgArg)
+{
+  auto rg = rgArg | std::views::as_const;    // ensure elements cannot be modified
+  // use only rg after this call:
+  ...
+}
+\end{cpp}
+
+应当始终使用完全限定的 as\_const 视图,和/或在管道内部使用。否则可能误用 C++ 标准库的 \inlcpp{std::as_const()} 函数:它只让视图为 const,而不让其元素为 const:
+
+\begin{cpp}
+void ensureNotToModifyElements(auto&& rgArg)
+{
+  auto rg1 = rgArg | std::views::as_const; // OK: elements of rg1 are const
+  auto rg2 = std::views::as_const(rgArg);          // OK: elements of rg2 are const
+  auto rg3 = as_const(rgArg);                      // OOPS: elements of rg3 might not be const
+
+  ...         // use rg1 or rg2 only
+}
+\end{cpp}
+
+\mySamllsection{std::ranges::constant\_range<>}
+
+C++23 还提供了一个新概念,可用于检查范围的元素是否为常量:\inlcpp{std::ranges::constant_range<>}。可以用它根据元素是否为 const 采取不同行为:
+
+\begin{cpp}
+void processRange(auto&& rg)
+{
+  if constexpr(std::ranges::constant_range<decltype(rg)>) {
+    // (referred) elements are const
+    ...
+  }
+  else {
+    // (referred) elements are mutable
+    ...
+  }
+}
+\end{cpp}
+
+该概念的另一个用途,是把通用代码限制在具有常量元素的范围上:
+
+\begin{cpp}
+void processRange(std::ranges::constant_range auto&& rg)
+{
+  // (referred) elements are const
+  ...
+}
+\end{cpp}

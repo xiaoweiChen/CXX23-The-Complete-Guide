@@ -1,0 +1,283 @@
+% 原文标题: 12.1 Introduction to Views
+
+视图是轻量对象,用于描述如何选取特定元素,或如何处理范围元素的值。妙处在于这些视图可以组合,从而把多条小的处理指令拼成具有复杂行为的管道。
+
+视图随 C++20 引入(同时采纳了 C++17 就已引入的 \inlcpp{std::string_view} 类型),而在 C++23 及后续 C++ 版本中继续扩展视图,本来就是既定计划。本节讨论视图最重要的方面;关于视图更详细的基础介绍,可参见我的《C++20 - The Complete Guide》(\url{https://www.cppstd20.com})。
+
+\mySubsubsection{12.1.1}{使用视图的基本示例}
+
+先看几个示例,大致了解视图的一般用法。注意在实践中还必须考虑若干陷阱和坑,下一章会讨论这些内容。
+
+\mySamllsection{视图的基本管道}
+
+作为视图的第一个示例,考虑下面的程序:
+
+\filename{ranges/views1.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <string>
+#include <map>
+#include <ranges>
+
+int main()
+{
+  // map of composers (mapping their name to their year of birth):
+  std::map<std::string, int> composers{
+    {"Bach", 1685},
+    {"Beethoven", 1770},
+    {"Chopin", 1810},
+    {"Mozart", 1756},
+    {"Tchaikovsky", 1840},
+    {"Vivaldi ", 1678},
+  };
+
+  // iterate over the names of the first three composers born since 1700:
+  for (const auto& elem : composers
+                           | std::views::filter([](const auto& y) {
+                             return y.second >= 1700;
+                           })            // born since 1700
+                           | std::views::take(3)              // first three
+                           | std::views::keys                 // keys/names only
+                           ) {
+    std::cout << "- " << elem << '\n';
+  }
+}
+\end{cpp}
+
+在这个示例中,我们把若干视图作用于一个古典作曲家的映射表,其元素由作曲家姓名和出生年份组成。我们组合了若干视图,只处理 1700 年及以后出生的作曲家,取其中前三位,并只取出键(即姓名):
+
+\begin{cpp}
+std::map<std::string, int> composers{ ... };
+...
+composers | std::views::filter( ... ) | std::views::take(3) | std::views::keys
+\end{cpp}
+
+组合好的管道直接传给基于范围的 \inlcpp{for} 循环,产生如下输出:
+
+\begin{shell}
+- Beethoven
+- Chopin
+- Mozart
+\end{shell}
+
+也可以预先定义好管道,稍后再使用:
+
+\begin{cpp}
+auto v = composers | std::views::filter([](const auto& y) {
+  return y.second >= 1700;
+})            // born since 1700
+| std::views::take(3)                  // first three
+| std::views::keys;                    // keys/names only
+...
+for (const auto& elem : v) {
+  std::cout << "- " << elem << '\n';
+}
+\end{cpp}
+
+这里确实应当用 \inlcpp{auto} 来声明视图的类型,因为其类型由若干实现这些视图的泛型类组合而成。在本例中,它是一个 \inlcpp{std::ranges::elements_view<>},叠在一个 \inlcpp{std::ranges::take_view<>} 之上,后者又叠在一个 \inlcpp{std::ranges::filter_view<>} 之上,最底层是一个引用 \inlcpp{std::map<>} 的 \inlcpp{std::ranges::ref_view<>},类型取自元素和 lambda。
+
+第三种做法是预先定义管道的一部分,稍后再使用:
+
+\begin{cpp}
+auto vFirstSince1700 = std::views::filter([](const auto& y) {
+  return y.second >= 1700;
+})                 // born since 1700
+| std::views::take(3);                    // first three
+...
+for (const auto& elem : composers | vFirstSince1700 | std::views::keys) {
+  std::cout << "- " << elem << '\n';
+}
+\end{cpp}
+
+同样,\inlcpp{vFirstSince1700} 的类型相当复杂:它是一个平台相关的适配器类型,对应一个叠在 \inlcpp{std::ranges::filter_view<>} 之上的 \inlcpp{std::ranges::take_view<>}。你可以把 \inlcpp{vFirstSince1700} 作用于所有这样的范围(容器、视图等):其元素具有可与 \inlcpp{int} 比较的 \inlcpp{second} 成员。
+
+注意,受一些设计限制的影响,某些视图在 \inlcpp{const} 状态下无法使用。对这些视图,即便是纯粹的只读迭代也要求视图是非 \inlcpp{const} 的。例如下面的代码无法编译:
+
+\begin{cpp}
+const auto cv = composers
+                | std::views::filter( ... )          // born since 1700
+                | std::views::take(3)               // first 3
+                | std::views::keys;                 // names only
+
+for (const auto& elem : cv) {                          // ERROR: filter views not usable being const
+  std::cout << "- " << elem << '\n';
+}
+\end{cpp}
+
+不过,范围适配器本身始终可以是 \inlcpp{const} 的:
+
+\begin{cpp}
+const auto first3Since1700 = std::views::filter( ... )              // born since 1700
+                                     | std::views::take(3);          // first 3
+
+for (const auto& elem : composers | first3Since1700 | std::views::keys) { // OK
+  std::cout << "- " << elem << '\n';
+}
+\end{cpp}
+
+\mySamllsection{使用视图修改范围元素}
+
+视图也可以用于修改集合中的元素。例如:
+
+\filename{ranges/views2.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::vector<int> values{1, 2, 3, 4, 5, 6, 7, 8};
+  std::println("{}", values);
+
+  // square first five values:
+  for (int& i : values | std::views::take(5)) {
+    i = i * i;
+  }
+  std::println("{}", values);
+
+  // square even values:
+  auto isEven = [] (const auto& val) { return val % 2 == 0; };
+  for (int& i : values | std::views::filter(isEven)) {
+    i = i * i;
+  }
+  std::println("{}", values);
+}
+\end{cpp}
+
+程序对 \inlcpp{value} 中的元素迭代两次,以平方其中一部分元素。先平方前五个元素,再平方所有偶数元素。集合 \inlcpp{values} 的不同状态借助 C++23 新增的格式化输出特性 \inlcpp{std::println()} 打印。输出如下:
+
+\begin{shell}
+[1, 2, 3, 4, 5, 6, 7, 8]
+[1, 4, 9, 16, 25, 6, 7, 8]
+[1, 16, 9, 256, 25, 36, 7, 64]
+\end{shell}
+
+注意,在把视图与修改操作结合使用时(尤其使用 filter 视图时),有若干重要方面需要了解:
+
+\begin{itemize}
+\item
+缓存视图应当只使用一次,且是临时使用。
+
+\item
+filter 视图可能要求修改操作不会破坏谓词。本例是合法的,因为偶数元素平方后仍然是偶数。
+
+\item
+有一些视图中,把元素声明为 \inlcpp{const} 并不会阻止修改这些元素的值。细节参见视图 const 正确性一节。
+\end{itemize}
+
+所有这些问题都将在《使用视图的陷阱和坑》一章中详细讨论。
+
+\mySamllsection{生成视图}
+
+虽然大多数视图引用其他范围的元素,但有些视图可以自行生成值或元素。考虑下面的示例:
+
+\filename{ranges/views3.cpp}
+
+\begin{cpp}
+#include <print>
+#include <chrono>
+#include <ranges>
+
+constexpr bool isPrime(int value)
+{
+  for (int i = 2; i <= value/2; ++i) {
+    if (value % i == 0) {
+      return false;
+    }
+  }
+  return value > 1; // 0 and 1 are not prime numbers
+}
+
+int main()
+{
+  auto asSeconds = [] (auto val) {
+    return std::chrono::seconds{val};
+  };
+
+  // view of 4th to 11th prime numbers as seconds:
+  auto vPrimes = std::views::iota(1)                           // generates 1, 2, 3, ...
+                  | std::views::filter(isPrime)                // only prime numbers
+                  | std::views::drop(3)                        // skip first 3
+                  | std::views::take(8)                        // take next 8
+                  | std::views::transform(asSeconds);          // as seconds
+
+  std::println("{}", vPrimes);
+}
+\end{cpp}
+
+我们用一个 iota 视图生成从 1 开始的、由整数构成的无穷范围,然后用其他视图只保留第 4 到第 11 个素数,最后把这些值转换为秒。程序的输出如下:
+
+\begin{shell}
+[7s, 11s, 13s, 17s, 19s, 23s, 29s, 31s]
+\end{shell}
+
+生成视图的另一个例子是 \inlcpp{std::generator<>} 类型,它自 C++23 起提供,用于遍历协程产生的值。
+
+\mySubsubsection{12.1.2}{视图的工作方式}
+
+理解视图及其视图管道在内部是如何运作的,这一点很重要。有人可能以为它们像 Linux 管道那样工作;但 C++ 中视图的管道方式与之非常不同。
+
+\mySamllsection{拉取模型下的惰性求值}
+
+C++ 视图是轻量对象,只描述如何选取特定元素,或如何处理范围元素的值。在如下代码中(完整示例见 \code{ranges/viewsintern.cpp}):
+
+\begin{cpp}
+std::vector coll{4, 11, 31, 88, 17, 27, 31, 2, 67, 15};
+
+auto v = coll | std::views::filter(isPrime)
+              | std::views::take(3)
+              | std::views::transform(asSeconds);
+\end{cpp}
+
+视图 \inlcpp{v} 被初始化为一个数据结构,其中保存了要处理哪些元素、以及如何处理它们的值等信息。事实上,\inlcpp{v} 是一个 transform 视图,它包装着一个 take 视图,后者又包装着一个引用 \inlcpp{coll} 的 filter 视图(见图 12.1)。此时还没有处理任何元素或值。\inlcpp{v} 的大小只有约 32 或 40 字节,也不使用堆内存。
+
+\begin{center}
+\includegraphics[width=0.8\textwidth]{book/content/chapter12/images/embedded_p149_6.png}\\
+图 12.1 视图管道的布局
+\end{center}
+
+要处理视图或管道的元素和值,必须像使用任何其他范围那样使用它:
+
+\begin{itemize}
+\item
+调用 \inlcpp{begin()} 返回指向第一个元素的迭代器。该操作可能会跳过底层范围的一些前置元素。
+
+\item
+对迭代器调用 \inlcpp{++} 前进到下一个元素。同样,这可能会跨过底层范围的多个元素。
+
+\item
+调用 \inlcpp{*} 处理当前元素得到的值。为此,转换类视图可能会转换底层范围的值,或组合多个值。
+
+\item
+调用 \inlcpp{==} 或 \inlcpp{!=} 把迭代器与 \inlcpp{end()} 比较。
+\end{itemize}
+
+注意,这种处理方式对管道采用的是拉取模型(pull model):元素和值按需处理。这与 Linux 管道模型不同,在后者中每个组件把数据推入临时缓冲区,以便可能的进一步处理。
+
+\mySamllsection{视图的性能}
+
+由于视图操作通常是很小的内联函数,视图最初看起来会带来的大部分开销都会被优化掉。编译像下面这样的循环:
+
+\begin{cpp}
+auto v = coll | std::views::filter(isPrime)
+                  | std::views::transform(asSeconds);
+for (auto pos = v.begin(); pos != v.end(); ++pos) {
+  process(*pos);
+}
+\end{cpp}
+
+在使用优化编译器时,生成的代码大致类似于下面这份编译后的代码:
+
+\begin{cpp}
+for (auto pos = coll.begin(); pos != coll.end(); ++pos) {
+  if (isPrime(*pos)) {
+    process(asSeconds(*pos));
+  }
+}
+\end{cpp}
+
+不过要注意,某些视图组合可能带来麻烦,因为 \inlcpp{begin()} 和 \inlcpp{++} 不一定是廉价操作。此外,放在 filter 之前的转换可能会被执行两次:一次是为了让 filter 判定是否接受底层范围的某个元素并给出其位置;另一次是在后续任何组件需要该值、调用 \inlcpp{*} 时再次执行。
+

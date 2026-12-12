@@ -1,0 +1,167 @@
+% 原文标题: 17.1 A First std::generator<> Example
+
+考虑一个生成前二十个斐波那契数序列的函数。作为使用类模板 \inlcpp{std::generator<>} 的协程,其写法如下:\footnote{本斐波那契序列实现从值 1 和 1 开始;有时序列从 0 和 1 开始。}
+
+\filename{coro/fibo1.hpp}
+
+\begin{cpp}
+#include <utility>
+#include <generator>
+
+std::generator<long> fibonacci()
+{
+    // 前两个数为 1:
+    long a = 1;
+    long b = 1;
+    co_yield a;               // 以第一个数挂起
+    co_yield b;               // 以第二个数挂起
+
+    // 对前两数之和循环 18 次:
+    for (int i = 2; i < 20; ++i) {
+      auto sum = a + b;
+      co_yield sum;     // 以前两数之和挂起
+      a = std::exchange(b, sum);
+    }
+}
+\end{cpp}
+
+首先注意,正是关键字 \inlcpp{co_yield} 的使用使 \inlcpp{fibonacci()} 成为协程;而不是返回类型 \inlcpp{std::generator<long>} 的声明。没有 \inlcpp{co_yield} 时,编译器会抱怨缺少返回语句。作为协程,其返回类型必须是一个协程接口,这里使用新的类模板 \inlcpp{std::generator<>}。
+
+在协程内部,每次调用 \inlcpp{co_yield} 都会挂起协程,并把随 \inlcpp{co_yield} 传入的值(转换为 \inlcpp{std::generator<>} 模板参数的类型)交付给调用方。这意味着该协程产生以下值:
+
+\begin{itemize}
+\item
+首先,协程开始处理“\inlcpp{co_yield a}”时,产生 1。
+
+\item
+其次,下一次恢复后,“\inlcpp{co_yield b}”再次产生 1。
+
+\item
+再下一次恢复时,协程进入循环,每次迭代都以“\inlcpp{co_yield sum}”产生前两个值之和。
+\end{itemize}
+
+循环在又产生 18 个值后结束。我们稍后会对此作出修改。
+
+使用该协程的代码可能如下:
+
+\filename{coro/fibo1main.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include "fibo1.hpp"
+
+int main()
+{
+  for (auto val : fibonacci()) {
+    std::cout << val << ' ';
+  }
+  std::cout << '\n';
+}
+\end{cpp}
+
+要使用协程,我们只需遍历生成的值。在内部,每次请求下一个元素时都会启动或恢复协程;每次请求当前元素的值时,都会交付协程上次挂起时产生的值。
+
+程序输出如下:
+
+\begin{shell}
+1 1 2 3 5 8 13 21 34 55 89 144 233 377 610 987 1597 2584 4181 6765
+\end{shell}
+
+由于生成器表现得像一个范围,也可以用 \inlcpp{std::println()} 打印协程生成的所有值:
+
+\filename{coro/fibo1print.cpp}
+
+\begin{cpp}
+#include <print>
+#include "fibo1.hpp"
+
+int main()
+{
+  std::println("{}", fibonacci());
+}
+\end{cpp}
+
+这种情况下,输出如下:
+
+\begin{shell}
+[1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1597, 2584, 4181, 6765]
+\end{shell}
+
+\mySubsubsection{17.1.1}{std::generator<> 接口}
+
+要理解 \inlcpp{std::generator<>} 的确切行为,我们来看一个对协程进行低层迭代的等价用法:
+
+\filename{coro/fibo1details.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include "fibo1.hpp"
+
+int main()
+{
+  // 初始化协程:
+  auto coro = fibonacci();
+
+  // 启动协程:
+  auto pos = coro.begin();
+
+  // 只要尚未到达协程末尾,就打印产生的值并恢复协程:
+  while (pos != coro.end()) {                 // 挂起且已产生值
+    std::cout << *pos << ' ';                // 打印来自 co_yield 的值
+    ++pos;                                   // 恢复协程
+  }
+  std::cout << '\n';
+}
+\end{cpp}
+
+一个线程在 \inlcpp{main()} 与协程 \inlcpp{fibonacci()} 之间切换执行(见图 17.1)。
+
+\begin{center}
+\includegraphics[width=0.85\textwidth]{book/content/chapter17/images/embedded_p290_9.png}\\
+图 17.1. 一个 \inlcpp{std::generator<>} 协程的执行过程
+\end{center}
+
+通过调用 \inlcpp{fibonacci()},协程被初始化:
+
+\begin{cpp}
+auto coro = fibonacci();                             // 初始化协程
+\end{cpp}
+
+\inlcpp{coro} 的类型是协程接口类型,因此也可以写成:
+
+\begin{cpp}
+std::generator<long> coro = fibonacci();            // 初始化协程
+\end{cpp}
+
+生成器接口把协程作为惰性协程使用(这在 \inlcpp{std::generator<>} 类模板内部配置)。这意味着初始化协程并不会启动其语句;初始化只为保存协程状态分配内存。该内存通常分配在堆上,并与生成器对象的生命周期绑定。可以影响协程状态内存的存放位置。
+
+要执行协程语句,必须像下面这样遍历协程:
+
+\begin{itemize}
+\item
+\inlcpp{coro.begin()} 启动协程。
+\begin{cpp}
+auto pos = coro.begin();                            // 启动协程
+\end{cpp}
+\inlcpp{begin()} 一直运行,直到协程在第一个 \inlcpp{co_yield} 处挂起(产生第一个值),或到达协程末尾。它返回一个迭代器,可用于处理产生的值并再次恢复协程。由于迭代器类型是实现相关的,必须使用 \inlcpp{auto} 声明它。
+
+\item
+与迭代器接口的惯例一样,可以把协程迭代器与协程的 \inlcpp{end()} 比较:
+\begin{cpp}
+while (pos != coro.end())                            // 挂起且已产生值
+\end{cpp}
+当迭代器位于末尾时,就没有更多值可处理。尝试继续处理会导致未定义行为。
+
+\item
+对迭代器调用 \inlcpp{++} 会恢复被挂起的协程,使其继续运行,直到再次在下一个 \inlcpp{co_yield} 处挂起(产生下一个值),或结束:
+\begin{cpp}
+++pos;                                             // 恢复协程
+\end{cpp}
+
+\item
+对迭代器调用 \inlcpp{*} 会交付最近一次 \inlcpp{co_yield} 挂起时的值:
+\begin{cpp}
+... *pos ...                                      // 使用来自 co_yield 的值
+\end{cpp}
+\end{itemize}
+

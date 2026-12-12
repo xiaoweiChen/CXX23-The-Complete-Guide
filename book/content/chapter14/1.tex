@@ -1,0 +1,31 @@
+% 原文标题: 14.1 Overview of Views Introduced with C++23
+
+在概览了 C++20 和 C++23 引入的所有视图和管道组件之后,表 14.1 列出 C++23 引入的标准视图。对每个视图,表中同时列出范围适配器的调用方式和所得类型。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.42\textwidth}>{\raggedright\arraybackslash}p{0.16\textwidth}}
+\toprule
+\textbf{适配器(\code{std::views})} & \textbf{类型(\code{std::ranges})} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{repeat(val)} & \code{repeat\_view} & 不限次数生成 val \\
+\code{repeat(val, num)} & \code{repeat\_view} & 生成 num 次 val \\
+\code{stride(rg, n)} & \code{stride\_view} & 每隔 n 个元素取一个 \\
+\code{enumerate(rg)} & \code{enumerate\_view} & 所有元素及其下标的元组 \\
+\code{as\_const(rg)} & \code{as\_const\_view} & 所有元素为 const \\
+\code{as\_rvalue(rg)} & \code{as\_rvalue\_view} & 所有元素具有移动语义(使用时小心) \\
+\code{slide(rg, num)} & \code{slide\_view} & 所有 num 个元素子序列的子视图 \\
+\code{adjacent<num>(rg)} & \code{adjacent\_view} & 所有 num 个元素子序列的元组 \\
+\code{adjacent\_transform<num>(rg, op)} & \code{adjacent\_transform\_view} & 处理后的 num 个元素子序列 \\
+\code{chunk(rg, num)} & \code{chunk\_view} & 拆成 num 个元素的子视图 \\
+\code{chunk\_by(rg, pred)} & \code{chunk\_by\_view} & 按相同特征把元素拆成子视图 \\
+\code{join\_with(rgOfRanges, sep)} & \code{join\_with\_view} & 用分隔符连接的范围之范围的所有元素 \\
+\code{zip(rg1, rg2, ...)} & \code{zip\_view} & 多个范围对应元素的元组 \\
+\code{zip\_transform(op, rg1, rg2, ...)} & \code{zip\_transform\_view} & 处理后的多个范围对应元素 \\
+\code{cartesian\_product(rg1, rg2, ...)} & \code{cartesian\_product\_view} & 多个范围元素所有排列的元组 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 14.1 C++23 的新视图
+\end{center}

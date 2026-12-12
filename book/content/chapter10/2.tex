@@ -1,0 +1,166 @@
+% 原文标题: 10.2 Basic Example of Monadic Operations with std::expected<>
+
+单子操作也为 \inlcpp{std::expected<>} 定义,这是 C++23 引入的类,用于返回一个值,或返回“为何没有值”的相关信息。使用单子操作的收益更大,因为你还可以减少处理过程中所有可能失败的操作所需的错误处理代码。
+
+再次考虑这样的场景:我们有把一行读入字符串、把字符串转换为整数、以及对该整数求平方的函数。不过这一次,前两个函数返回 \inlcpp{std::expected<>} 而不是 \inlcpp{std::optional<>} 对象,以便给出解释“为何没有值”的错误消息:
+
+\begin{cpp}
+// read next line (might have no data):
+std::expected<std::string, std::string> readLine(std::istream& is);
+
+// convert string to int (might not be a valid int):
+std::expected<int, std::string> asInt(const std::string& s);
+
+// square an int value:
+long square(int val);
+\end{cpp}
+
+如果不使用单子操作,处理所有可能失败情况的代码大致如下:
+
+\begin{cpp}
+std::expected expLine = readLine(strm);           // read next line
+if (!expLine) {
+  std::cout << "ERROR: " << expLine.error() << '\n';
+}
+else {
+  std::expected expInt = asInt(*expLine);         // convert to int
+  if (!expInt) {
+    std::cout << "ERROR: " << expInt.error() << '\n';
+  }
+  else {
+    std::expected expSqu = square(*expInt); // compute square
+    if (!expSqu) {
+      std::cout << "ERROR: " << expSqu.error() << '\n';
+    }
+    else {
+      std::cout << *expSqu << '\n';
+    }
+  }
+}
+\end{cpp}
+
+在每一步处理之后,我们都必须处理可能出现的错误,只有在没有错误时才能继续。
+
+使用单子操作,我们可以把这段代码精简为如下形式:
+
+\begin{cpp}
+// read next line, convert to int, and square:
+std::expected exp = readLine(strm).and_then(asInt).transform(square);
+if (exp) {
+  std::cout << *exp << '\n';
+}
+else {
+  std::cout << "ERROR: " << exp.error() << "\n";
+}
+\end{cpp}
+
+同样需要注意:
+
+\begin{itemize}
+\item
+\inlcpp{and_then()} 与 \inlcpp{transform()} 都只会在 expected 对象持有待处理值时,才调用传入的可调用对象。
+
+\item
+当转换用的可调用对象可能无法产生新值时,应使用 \inlcpp{and_then()}。为此,该可调用对象必须返回一个新的 \inlcpp{std::expected<>} 对象。该对象的值类型可以不同,但意外类型必须相同。
+
+\inlcpp{and_then()} 表达式的类型就是可调用对象的返回类型。如果对一个不持有预期值的 expected 对象调用 \inlcpp{and_then()},该对象会被转换为新的 expected 类型。
+
+\item
+当转换用的可调用对象不会失败时,应使用 \inlcpp{transform()}。它可以返回任意类型的对象。
+
+\inlcpp{transform()} 表达式的类型是一个 \inlcpp{std::expected<>} 对象,其值类型为可调用对象的返回类型,错误类型则是被调用 \inlcpp{transform()} 的对象的错误类型。
+
+如果对一个不持有预期值的 expected 对象调用 \inlcpp{transform()},该对象会被转换为一个 \inlcpp{std::expected<>} 对象:值类型为可调用对象的返回类型,错误类型保持相同。
+\end{itemize}
+
+下面是一个完整程序:
+
+\filename{lib/monadicexp.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <string>
+#include <sstream>
+#include <expected>
+#include <utility> // for in_range<>()
+#include <cctype>   // for isdigit()
+
+// read next line (might have no data):
+std::expected<std::string, std::string> readLine(std::istream& is)
+{
+  std::string row;
+  if (std::getline(is, row)) {
+    if (!row.empty()) {
+      return row;
+    }
+    else {
+      return std::unexpected("line is empty");
+    }
+  }
+  return std::unexpected("no line");
+}
+
+// convert string to int (might not be a valid int):
+std::expected<int, std::string> asInt(const std::string& s)
+{
+  // is the string a valid int (at the beginning)?
+  char first = s[0];
+  if (first == '-') first = s[1];
+  if (!std::isdigit(first)) {
+    return std::unexpected("\"" + s + "\" is no valid int");
+  }
+
+  return std::stoi(s);
+}
+
+// square an int value:
+long square(int val)
+{
+  return 1L * val * val;
+}
+
+void process(std::istream& strm)
+{
+  while (strm) {
+    // read next line, convert to int and square:
+    std::expected exp = readLine(strm).and_then(asInt).transform(square);
+    if (exp) {
+      std::cout << *exp << '\n';
+    }
+    else {
+      std::cout << "ERROR: " << exp.error() << "\n";
+    }
+  }
+}
+
+int main()
+{
+  // simulate input stream:
+  static std::stringstream sStrm{"7\n100000\nhi\n\n-11"};
+
+  process(sStrm);
+}
+\end{cpp}
+
+程序内部模拟了以下待处理的行:
+
+\begin{shell}
+7
+100000
+hi
+
+-11
+\end{shell}
+
+程序的输出如下:
+
+\begin{shell}
+49
+10000000000
+ERROR: "hi" is no valid int
+ERROR: line is empty
+121
+ERROR: no line
+\end{shell}
+
+同样,我们也可以让 \inlcpp{square()} 检查溢出。相应代码可参见本书关于 \inlcpp{std::expected<>} 总体介绍的章节。

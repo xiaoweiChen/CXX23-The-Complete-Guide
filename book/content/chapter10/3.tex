@@ -1,0 +1,187 @@
+% 原文标题: 10.3 Monadic Operations in Detail
+
+表 10.1 与表 10.2 分别列出了为 \inlcpp{std::optional<>} 和 \inlcpp{std::expected<>} 提供的全部单子操作。这两张表还列出了 \inlcpp{value_or()}(以及 \inlcpp{error_or()}),严格来说它们并不是单子操作;不过在使用 optional 或 expected 对象进行的值处理序列中,它们可能很有用。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.30\textwidth}>{\raggedright\arraybackslash}p{0.46\textwidth}>{\raggedright\arraybackslash}p{0.18\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} & \textbf{调用形式} \\
+\midrule
+\endfirsthead
+\endhead
+\code{transform(op)} & 有值时把值转换为新值 & \code{op(val) -> val2} \\
+\code{and\_then(op)} & 有值时把值转换为新值,或转换为“无值” & \code{op(val) -> Opt} \\
+\code{or\_else(op)} & 把“无值”转换为新值,或转换为“无值” & \code{op() -> Opt} \\
+\code{value\_or(fbV)} & 有值时返回该值,否则返回回退值 fbV & \code{val or fbV} \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 10.1 std::optional<> 的单子操作
+\end{center}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.30\textwidth}>{\raggedright\arraybackslash}p{0.46\textwidth}>{\raggedright\arraybackslash}p{0.18\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} & \textbf{调用形式} \\
+\midrule
+\endfirsthead
+\endhead
+\code{transform(op)} & 有值时把值转换为新值 & \code{op(val) -> val2} \\
+\code{transform\_error(op)} & 有错误值时把错误值转换为新错误值 & \code{op(err) -> err2} \\
+\code{and\_then(op)} & 有值时把值转换为新值或错误值 & \code{op(val) -> Exp} \\
+\code{or\_else(op)} & 有错误值时把错误值转换为新值或错误值 & \code{op(err) -> Exp} \\
+\code{value\_or(fbV)} & 有值时返回该值,否则返回回退值 fbV & \code{val or fbV} \\
+\code{error\_or(fbE)} & 有错误值时返回该值,否则返回回退值 fbE & \code{err or fbE} \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 10.2 std::expected<> 的单子操作
+\end{center}
+
+\mySubsubsection{10.3.1}{单子操作 transform()}
+
+只要容器内存在值,成员函数 \inlcpp{transform()} 就对该值执行传入的转换。这种转换应当总是成功。
+
+如果 optional/expected 对象有值,\inlcpp{transform()} 就用该值调用传入的可调用对象;该可调用对象随后只需返回转换后的值。不允许返回空(返回类型为 \inlcpp{void})。
+
+\inlcpp{transform()} 把返回值重新包装为一个具有该值类型(以及相同错误类型)的 optional/expected 对象,并把该对象作为调用结果返回。
+
+举例来说,假设我们有一个把 \inlcpp{int} 转换为 \inlcpp{long} 的可调用对象:
+
+\begin{cpp}
+auto asLong = [] (int val) {
+  return static_cast<long>(val);
+};
+\end{cpp}
+
+把该可调用对象作为 \inlcpp{std::optional<int>} 的 \inlcpp{transform()} 实参,\inlcpp{transform()} 的返回类型将是 optional long:
+
+\begin{cpp}
+std::optional<int> optInt;
+...
+std::optional<long> optLong = optInt.transform(asLong);
+\end{cpp}
+
+把该可调用对象作为 \inlcpp{std::expected<int>} 的 \inlcpp{transform()} 实参,\inlcpp{transform()} 的返回类型将是具有相同意外类型的 expected long:
+
+\begin{cpp}
+std::expected<int, std::string> expInt;
+...
+std::expected<long, std::string> expLong = expInt.transform(asLong);
+\end{cpp}
+
+当每一个有效值都对应一个有效的转换后值时,应使用成员函数 \inlcpp{transform()}。如果转换可能失败,则改用 \inlcpp{and_then()}。
+
+\mySubsubsection{10.3.2}{单子操作 and\_then()}
+
+成员函数 \inlcpp{and_then()} 尝试对容器内的值执行传入的转换;这种转换可能失败。
+
+如果 optional/expected 对象有值,\inlcpp{and_then()} 就用该值调用传入的可调用对象。由于转换可能不成功,该可调用对象必须返回一个 optional/expected 对象,其值类型可以不同;对于 expected 对象,错误类型必须相同。\inlcpp{and_then()} 把可调用对象的返回值作为整个调用的结果返回。
+
+当传入的转换可能失败、因而无法返回值时,应使用成员函数 \inlcpp{and_then()};如果转换不会失败,则应改用 \inlcpp{transform()}。
+
+举例来说,假设我们想使用一个把 \inlcpp{long} 转换为 \inlcpp{int} 的可调用对象,当该 \inlcpp{long} 的值无法表示为 \inlcpp{int} 时,就返回“无值”。对于 \inlcpp{std::optional<long>},该可调用对象可以如下编写:
+
+\begin{cpp}
+auto asInt = [] (long val) {
+  return std::in_range<int>(val) ? std::optional<int>{val}
+                                 : std::nullopt;
+};
+\end{cpp}
+
+注意,该 lambda 从返回语句推导返回类型。按规则,运算符 \inlcpp{?:} 会把两种可能返回值的公共类型取为 \inlcpp{std::optional<int>}。如果使用两条返回语句,就必须显式指定返回类型:
+
+\begin{cpp}
+auto asInt = [] (long val) -> std::optional<int> {
+  if (std::in_range<int>(val)) {
+    return val;
+  }
+  return std::nullopt;
+};
+\end{cpp}
+
+可调用对象 \inlcpp{asInt()} 可以如下使用:
+
+\begin{cpp}
+std::optional<long> optLong;
+...
+std::optional<int> optInt = optLong.and_then(asInt);
+\end{cpp}
+
+对于 \inlcpp{std::expected<>} 对象,对应的代码可以如下编写:
+
+\begin{cpp}
+auto asInt = [] (long val) -> std::expected<int, std::string> {
+  if (std::in_range<int>(val)) {
+    return val;
+  }
+  return std::unexpected{"overflow"};
+};
+...
+std::expected<long, std::string> expLong;
+...
+std::expected<int, std::string> expInt = expLong.and_then(asInt);
+\end{cpp}
+
+\mySubsubsection{10.3.3}{单子操作 or\_else()}
+
+成员函数 \inlcpp{or_else()} 尝试通过调用传入的操作来补救“没有(预期)值”的局面。当且仅当没有值时,才调用传入的可调用对象,以便该可调用对象产生一个替代的 optional/expected 对象。
+
+当 optional/expected 对象没有(预期)值时,\inlcpp{or_else()} 调用传入的可调用对象。对于 \inlcpp{std::optional<>},该可调用对象不接收参数,并且必须返回一个具有相同值类型的 optional;对于 \inlcpp{std::expected<>},它把意外值作为实参传入,并且必须返回一个具有相同值类型、错误类型可转换的 \inlcpp{std::expected<>} 对象。
+
+对于 \inlcpp{std::optional<>},示例可以如下编写(完整示例见 \code{lib/orelse.cpp}):
+
+\begin{cpp}
+auto opt = getOptString().or_else([]{
+  std::cout << "there is no string\n";
+  return std::optional<std::string>{"fallback data"};
+})
+.and_then(asOptInt)
+.or_else([]{
+  std::cout << "there is no int\n";
+  return std::optional<int>{42};
+});
+\end{cpp}
+
+对于 \inlcpp{std::expected<>},对应的示例可以如下编写(完整示例见 \code{lib/orelseexp.cpp}):
+
+\begin{cpp}
+auto exp = getExpString().or_else([] (const auto& err) {
+  std::println("ERROR: {}", err);
+  return std::expected<std::string, std::string>
+          {"fallback data"};
+})
+.and_then(asExpInt)
+.or_else([] (const auto& err) {
+  std::println("ERROR: {}", err);
+  return std::expected<int, std::string>{42};
+});
+\end{cpp}
+
+注意,传给 \inlcpp{or_else()} 的可调用对象,其返回类型必须是该 optional/expected 对象的类型。这可能带来一个问题:在可调用对象内部,既拿不到 optional/expected 对象的类型,也拿不到其值类型。在一个处理序列中,你必须知道正确的类型。
+
+不过,通常相同的处理方式意味着我们可以反过来,在最后再做一次:
+
+\begin{cpp}
+auto opt = getOptString().and_then(asOptInt);
+if (!opt) {
+  std::cout << "there is no data\n";
+}
+\end{cpp}
+
+\mySubsubsection{10.3.4}{单子操作的求值}
+
+注意,传给 \inlcpp{transform()}、\inlcpp{and_then()} 或 \inlcpp{or_else()} 的每个实参,在每次调用时都会被求值。当这是一个返回待调用可调用对象的函数、且该函数带有副作用时,即使 optional/expected 对象无值(或者有值而使用了 \inlcpp{or_else()}),这些副作用也会发生(感谢 Sy Brand 在 \url{http://wg21.link/p0798} 中指出这一点)。
+
+例如:
+
+\begin{cpp}
+std::optional<int> myOpt;                                      // myOpt has no value
+
+myOpt.and_then(getFuncToCall());                              // (a)
+myOpt.and_then(square).and_then(getFuncToCall());             // (b)
+\end{cpp}
+
+在 (a)、(b) 两行中,尽管 \inlcpp{myOpt} 无值,\inlcpp{getFuncToCall()} 都被调用了;只是 \inlcpp{getFuncToCall()} 返回的函数没有被调用而已。
+
+对于返回供 \inlcpp{transform()} 和 \inlcpp{or_else()} 使用的可调用对象的函数,情况同样如此,对 \inlcpp{std::optional} 和 \inlcpp{std::expected} 都成立。也就是说,即使 optional 或 expected 对象有值,\inlcpp{or_else()} 也总会对其实参求值。

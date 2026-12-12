@@ -1,0 +1,178 @@
+% 原文标题: 16.5 Additional Algorithms in the Namespace std::ranges
+
+C++23 在命名空间 \inlcpp{std::ranges} 中又提供了几个既有的算法:
+
+\begin{itemize}
+\item
+移位算法,把元素移到前面或后面。
+
+\item
+iota 算法,用递增的值覆盖元素。
+\end{itemize}
+
+\mySubsubsection{16.5.1}{std::ranges::shift\_left() 与 std::ranges::shift\_right()}
+
+C++23 在命名空间 \inlcpp{std::ranges} 中新增了标准移位算法的新版本:
+
+\begin{itemize}
+\item
+\inlcpp{std::ranges::shift_left()} 把所有元素向左移动 n 个位置。
+
+\item
+\inlcpp{std::ranges::shift_right()} 把所有元素向右移动 n 个位置。
+\end{itemize}
+
+这些算法定义在头文件 \code{<algorithm>} 中。
+
+考虑下面的示例:
+
+\filename{algo/shift.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <algorithm>
+
+int main()
+{
+  std::vector<std::string> coll{"one", "two", "three", "four", "five",
+                                "six", "seven", "eight", "nine"};
+  std::println("coll: {}\n", coll);
+
+  // 把所有元素向后移动 2 个位置:
+  auto ret1 = std::ranges::shift_right(coll, 2);
+  std::println("coll: {}", coll);
+  std::println(" ret: {}\n", ret1);
+
+  // 把所有元素向前移动 4 个位置:
+  auto ret2 = std::ranges::shift_left(coll, 4);
+  std::println("coll: {}", coll);
+  std::println(" ret: {}", ret2);
+}
+\end{cpp}
+
+程序通常输出如下:
+
+\begin{shell}
+coll: ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+
+coll: ["", "", "one", "two", "three", "four", "five", "six", "seven"]
+ ret: ["one", "two", "three", "four", "five", "six", "seven"]
+
+coll: ["three", "four", "five", "six", "seven", "", "", "", ""]
+ ret: ["three", "four", "five", "six", "seven"]
+\end{shell}
+
+首先可以看到,移位算法通过移动赋值,把元素移到后第 n 个或前第 n 个位置。调用之后,被移动过的元素处于 moved-from 状态,通常意味着元素具有有效但未指定的状态(对字符串而言,moved-from 状态通常是空)。
+
+由于得到的是处于 moved-from 状态的元素(通常没有指定值),返回类型就很重要。算法返回剩余有效元素构成的子范围,从第一个被移动的元素开始,一直到最后一个被移动元素之后的位置。
+
+除了把范围作为整体传入,也可以传入迭代器和哨兵。例如:
+
+\begin{cpp}
+auto ret1 = std::ranges::shift_right(coll.begin(), coll.end(), 2);
+ ...
+auto ret2 = std::ranges::shift_left(coll.begin(), coll.end(), 4);
+\end{cpp}
+
+当把临时范围(右值)作为整体传入时,算法返回 \inlcpp{std::ranges::dangling} 类型的对象。对该返回值的任何使用都无法编译。为此,把范围作为整体传入的算法,其返回类型是 \inlcpp{std::ranges::borrowed_subrange_t<>}。这种行为把“使用指向已不存在范围的迭代器”这类可能的运行时错误,转化为编译期错误。
+
+考虑下面的示例(传入用 \inlcpp{auto()} 创建的 \inlcpp{coll} 临时副本):
+
+\begin{cpp}
+auto subD = std::ranges::shift_right(auto(coll), 2);
+static_assert(std::same_as<decltype(subD), std::ranges::dangling>);
+\end{cpp}
+
+由于向 \inlcpp{shift_right()} 传入的是临时 vector,返回类型是 \inlcpp{std::ranges::dangling},因此调用 \inlcpp{begin()} 不再能够编译。这是好事,因为第一个偶数元素的位置引用的是一个在语句结束时就会被销毁的 vector 中的元素。
+
+\mySubsubsection{16.5.2}{std::ranges::iota()}
+
+C++23 在命名空间 \inlcpp{std::ranges} 中新增了数值标准算法 \inlcpp{std::iota()} 的新版本:
+
+\begin{itemize}
+\item
+\inlcpp{std::ranges::iota()} 为范围赋予递增的值。
+\end{itemize}
+
+与 \inlcpp{std::iota()} 一样,该算法定义在头文件 \code{<numeric>} 中。
+
+该算法支持现代范围算法的通常特性:
+
+\begin{itemize}
+\item
+可以整体处理范围。
+
+\item
+支持与迭代器类型不同的哨兵。
+\end{itemize}
+
+考虑下面的示例:
+
+\filename{algo/iota.cpp}
+
+\begin{cpp}
+#include <print>
+#include <array>
+#include <numeric>
+
+int main()
+{
+  std::array<int, 10> arr{};
+
+  // 从 1 开始赋予递增的值:
+  auto res = std::ranges::iota(arr, 1);
+  std::println("arr: {}", arr);
+
+  // 从 10 开始赋予递增的值:
+  auto [end, val] = std::ranges::iota(arr, 10);
+  std::println("arr: {}", arr);
+  std::println("returns: end() ({}) and {}", arr.end() == end, val);
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+arr: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+arr: [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+returns: end() (true) and 20
+\end{shell}
+
+可以看到,返回值是一个结构,保存了移动后的尾迭代器和移动后的下一个值,以供后续使用。
+
+除了把范围作为整体传入,也可以传入迭代器和哨兵。例如:
+
+\begin{cpp}
+// 从 1 开始赋予递增的值:
+std::ranges::iota(arr.begin(), arr.end(), 1);
+\end{cpp}
+
+自 C++20 起,我们还有 iota 视图,用于生成递增的值。区别在于:iota() 算法尊重既有范围的大小;而对于视图,必须把大小转换为终点,或使用一个起限制作用的算法/视图。对比覆盖既有范围元素的几种不同方式:
+
+\begin{cpp}
+// 为所有元素赋予递增的值:
+std::ranges::iota(coll, 1);
+
+// 使用 iota 视图和成员函数,效果相同:
+coll.assign_range(std::views::iota(1uz, 1 + coll.size()));
+
+// 使用 iota 视图和 copy 算法,效果相同:
+std::ranges::copy(std::views::iota(1) | std::views::take(coll.size()),                 // 源
+                  coll.begin());                                                       // 目标
+
+// 使用 iota 视图和 copy_n 算法,效果相同:
+std::ranges::copy_n(std::views::iota(1).begin(), coll.size(),
+                  coll.begin());
+\end{cpp}
+
+在用正确的终点初始化 iota 视图时,问题在于两个值必须具有相同类型;如果传入一个 \inlcpp{int} 和一个无符号大小,情况就不是如此。因此需要下面某种技巧(其中一种使用了新的字面量后缀 uz):
+
+\begin{cpp}
+std::views::iota(1, 1 + coll.size())                              // ERROR
+std::views::iota(1uz, 1 + coll.size())                            // OK
+std::views::iota(1, 1 + ssize(coll))                              // OK
+std::views::iota(1) | std::views::take(coll.size())               // OK
+\end{cpp}
+
+直接使用 iota() 算法更方便,而且很可能也更高效。

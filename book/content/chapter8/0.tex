@@ -1,0 +1,16 @@
+% 原文标题: auto() and auto{}
+
+C++23 引入了关键字 \inlcpp{auto} 的一种新用法,可用于创建对象的临时副本。
+
+借助这一特性,如下代码:
+
+\begin{cpp}
+auto tmp{obj};
+foo(tmp);
+\end{cpp}
+
+可以简化为:
+
+\begin{cpp}
+foo(auto{obj});
+\end{cpp}

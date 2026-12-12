@@ -1,0 +1,629 @@
+% 原文标题: 13.3 Caching Views
+
+出于性能原因,某些视图(在某些情况下)会缓存 \inlcpp{begin()}(或 \inlcpp{end()})。好处是:在多次调用 \inlcpp{begin()}/\inlcpp{end()} 时性能会显著改善。然而,缓存的实现方式并不透明(会对功能 API 产生影响)。正因如此,缓存可能带来严重的副作用。事实上,下面这些在集合类型上早已确立的模式在这里都失效了:
+
+\begin{itemize}
+\item
+对缓存视图,在其为 \inlcpp{const} 时无法只读遍历。缓存视图在 \inlcpp{const} 状态下不再可用。
+
+\item
+对元素的修改(在访问缓存视图期间或两次访问之间)可能导致错误行为或其他意外的致命运行期错误。在这种情况下:
+\begin{itemize}
+\item
+仅仅打印元素(或其他只读遍历)就可能改变程序的状态/行为。
+\item
+仅仅调用 \inlcpp{empty()} 就可能改变程序的状态/行为。
+\end{itemize}
+
+\item
+并发使用缓存视图是运行期错误(未定义行为)。
+\end{itemize}
+
+受影响的视图如下(最后两个是 C++23 新增的):
+
+\begin{itemize}
+\item
+filter 视图(若并非作用于纯输入范围)。
+
+\item
+drop 视图(若底层范围不支持随机访问,或不具有大小)。
+
+\item
+drop-while 视图(总是)。
+
+\item
+split 视图(总是)。
+
+\item
+reverse 视图(若既不作用于公共范围,也不作用于具有大小的随机访问范围)。
+
+\item
+chunk\_by 视图(总是)。
+
+\item
+slide 视图(若底层范围不支持随机访问,或不具有大小)。
+\end{itemize}
+
+\mySubsubsection{13.3.1}{视图为什么要缓存?}
+
+遍历范围元素的基本方式是使用迭代器。迭代器用范围的 begin 初始化,并通过 \inlcpp{++} 不断前进,直到抵达范围末尾:
+
+\begin{cpp}
+for (auto pos = rg.begin(); pos != rg.end(); ++pos) {
+  process(*pos);
+}
+\end{cpp}
+
+\mySamllsection{视图 begin() 可能的线性复杂度}
+
+对于所有容器(向量、链表、集合等),\inlcpp{begin()} 和 \inlcpp{end()} 都是廉价操作(常数复杂度)。因此多次调用它们不成问题。问题在于:对某些视图,调用 \inlcpp{begin()} 和 \inlcpp{end()} 可能并不廉价。
+
+例如,考虑使用 filter 视图只处理满足特定谓词的元素:
+
+\begin{cpp}
+auto v = rg | std::views::filter(isPrime);
+auto pos = v.begin();                 // may have to iterate over many or all elements
+\end{cpp}
+
+用 \inlcpp{begin()} 寻找的第一个元素,可能已经是底层范围的最后一个元素,甚至可能根本没有匹配元素。这种情况下,\inlcpp{begin()} 必须遍历底层集合的所有元素,这使得 \inlcpp{begin()} 相当昂贵。
+
+再举一例,考虑使用一个视图跳过链表容器前一半的元素:
+
+\begin{cpp}
+std::list lst{ ... };
+auto v = lst | std::views::drop(lst.size() / 2);
+auto pos = v.begin();               // has to iterate over half of all elements
+\end{cpp}
+
+在链表中无法直接跳到某个特定元素。要跳过 1,000 个元素,你必须从一个元素走到下一个元素,重复 1,000 次,这会花费大量时间。
+
+在这两种情况下,\inlcpp{begin()} 具有或可能具有线性复杂度(如果底层范围大小翻倍,为找到第一个匹配元素可能需要遍历的元素数量也翻倍)。如果只调用一次 \inlcpp{begin()},这不成问题;但当存在多次遍历、需要多次调用 \inlcpp{begin()} 时,就必须小心。
+
+\mySamllsection{视图 end() 可能的线性复杂度}
+
+假设我们想按逆序处理一个 \inlcpp{begin()} 相当昂贵的视图中的元素。做法很简单,对过滤后的范围应用 reverse 视图:
+
+\begin{cpp}
+auto v = rg | std::views::filter(isPrime) | std::views::reverse;
+\end{cpp}
+
+或者作用于链表的后半部分:
+
+\begin{cpp}
+std::list lst{ ... };
+auto v = lst | std::views::drop(lst.size() / 2) | std::views::reverse;
+\end{cpp}
+
+再考虑用通常的手写方式遍历已初始化视图的元素:
+
+\begin{cpp}
+for (auto pos = v.begin(); pos != v.end(); ++pos) {
+  process(*pos);
+}
+\end{cpp}
+
+这些场景会导致如下后果:
+
+\begin{itemize}
+\item
+对 reverse 视图调用 \inlcpp{begin()} 时,它会调用底层 filter/drop 视图的 \inlcpp{end()}。
+
+\item
+用 \inlcpp{++} 前进到下一个元素,对应于用 \inlcpp{--} 回退到 filter/drop 视图的上一个元素。
+
+\item
+每次对 reverse 视图调用 \inlcpp{end()},都会在 filter/drop 视图上调用 \inlcpp{begin()},而在本例中这是一个昂贵调用。
+\end{itemize}
+
+由于反复与 \inlcpp{end()} 比较,我们会反复在底层 filter 或 drop 视图上调用 \inlcpp{begin()}。当 \inlcpp{begin()} 具有线性复杂度时,总体复杂度就是二次的,对于规模较大的范围会导致非常糟糕的性能。
+
+\mySamllsection{缓存 begin() 和/或 end()}
+
+当然,通过只调用一次 \inlcpp{end()},可以很容易地修复多次调用昂贵 \inlcpp{end()} 的问题:
+
+\begin{cpp}
+auto end = v.end();
+for (auto pos = v.begin(); pos != end; ++pos) {
+  process(*pos);
+}
+\end{cpp}
+
+基于范围的 \inlcpp{for} 循环内部就是这样做的,所以这里不会有性能问题。
+
+然而,其他管道组件内部可能出于其他原因多次调用 \inlcpp{begin()} 或 \inlcpp{end()}(slide 视图就是一例)。而在 reverse 处理之后再放置其他组件,也可能导致类似问题(例如把 reverse 过滤结果再送入另一个 filter)。
+
+为避免这类情况下的二次复杂度,采取的办法是:可能遇到这些问题的视图缓存 \inlcpp{begin()} 和/或 \inlcpp{end()}。缓存是否发生可能取决于具体情形。例如:
+
+\begin{itemize}
+\item
+filter 视图通常缓存 \inlcpp{begin()}。唯一不缓存的情形,是它作用于纯输入范围(一种多次遍历同一元素未被良好定义的范围)。在纯输入范围上,不存在性能问题,因为多次遍历本身就未被良好定义。
+
+\item
+当没有随机访问(无法跳到第 n 个元素)时,drop 视图缓存 \inlcpp{begin()}。后果是:drop 视图作用于向量时的行为,与作用于链表或过滤后向量时的行为可能大不相同。
+\end{itemize}
+
+这种缓存的效果是:对过滤后或部分丢弃的范围进行逆序遍历,不再有糟糕的性能。
+
+\mySubsubsection{13.3.2}{缓存的后果}
+
+遗憾的是,视图的缓存并不是作为纯粹的内部实现细节来实现的。缓存的视图行为有所不同,而这些差异并不明显,可能意外地带来很强的限制,甚至导致致命的运行期错误。
+
+最重要的后果如下:
+
+\begin{itemize}
+\item
+视图为 \inlcpp{const} 时就不能再使用它。这尤其意味着:把它作为 \inlcpp{const&} 传入是行不通的(即使你只读)。
+
+\item
+在迭代期间、甚至两次迭代之间,都必须小心修改操作。
+
+\item
+移动语义可能无法正常工作(移动元素时,读访问会变成修改)。
+
+\item
+用 \inlcpp{empty()} 检查是否为空,可能改变程序的行为。
+
+\item
+打印元素(或其他只读遍历)可能改变程序的行为。
+
+\item
+并发使用是运行期错误(未定义行为)。
+\end{itemize}
+
+因此,使用缓存视图时应格外注意:
+
+\begin{itemize}
+\item
+临时(ad hoc)使用视图:在真正使用底层范围的那一刻才把视图作用于它。
+
+\item
+在使用视图之间不要修改。
+
+\item
+不要在多线程中使用视图。
+
+\item
+不要把视图设为 const。
+\end{itemize}
+
+下面详细考察这些问题以及推荐用法。
+
+\mySamllsection{读访问可能改变程序行为}
+
+使用缓存视图时,两次使用之间的任何修改都可能导致严重的运行期问题。考虑这个例子:
+
+\begin{cpp}
+std::vector<int> coll{1, 4, 7, 10};
+
+auto even = [](int i){ return i%2 == 0;};
+auto collEven = coll | std::views::filter(even);              // define filter on coll
+...
+coll[0] = 0;                                                  // modify coll
+...
+std::println("coll: {}", coll);
+std::println("even: {}", collEven);                           // use filter on coll
+\end{cpp}
+
+到目前为止,这段代码具有良好定义的行为,打印:
+
+\begin{shell}
+coll: [0, 4, 7, 10]
+even: [0, 4, 10]
+\end{shell}
+
+现在修改这个程序,仅增加一个提前检查:当没有偶数元素时跳过后续处理(完整程序见 \code{ranges/filtermod1.cpp}):
+
+\begin{cpp}
+std::vector coll{1, 4, 7, 10};
+
+auto even = [](int i){ return i%2 == 0;};
+auto collEven = coll | std::views::filter(even);              // define filter on coll
+
+// skip further processing if no even elements:
+if (collEven.empty()) return;                                 // use filter on coll
+
+coll[0] = 0;                                                  // modify coll
+...
+std::println("coll: {}", coll);
+std::println("even: {}", collEven);                           // use filter on coll again
+\end{cpp}
+
+程序的行为发生了变化,现在打印:
+
+\begin{shell}
+coll: [0, 4, 7, 10]
+even: [4, 10]
+\end{shell}
+
+如果只是给第一个版本增加一些调试输出,程序行为也会改变(完整程序见 \code{ranges/filtermod2.cpp}):
+
+\begin{cpp}
+std::vector coll{1, 4, 7, 10};
+
+auto even = [](int i){ return i%2 == 0;};
+auto collEven = coll | std::views::filter(even);            // define filter on coll
+
+// add just some debug output:
+std::println("even: {}", collEven);                         // use filter on coll
+
+coll[0] = 0;                                                // modify coll
+std::println("coll: {}", coll);
+std::println("even: {}", collEven);                         // use filter on coll again
+\end{cpp}
+
+与没有调试输出的初始版本相比,行为再次发生变化:
+
+\begin{shell}
+even: [4, 10]
+coll: [0, 4, 7, 10]
+even: [4, 10]
+\end{shell}
+
+是的,增加纯粹的读操作(例如检查视图是否为空),或者增加视图的调试输出,都可能改变程序的行为。
+
+问题出在缓存。\inlcpp{begin()} 的第一次调用(无论是由 \inlcpp{empty()} 调用还是第一次迭代引起)会计算 \inlcpp{begin()} 并缓存结果。从那一刻起,第一个匹配元素的位置就被固定下来;而修改使第一个匹配元素发生变化,就具有未定义行为。
+
+要避免这种错误行为,应当始终临时使用缓存视图。可以预先定义好它们(及其管道),但不指定底层范围;等到集合的最终状态已明确时再作用视图。例如(完整程序见 \code{ranges/filtermod3.cpp}):
+
+\begin{cpp}
+std::vector coll{1, 4, 7, 10};
+
+auto even = [](int i){ return i%2 == 0;};
+auto vEven = std::views::filter(even);                      // define view (not applied)
+
+// add just some debug output:
+std::println("even: {}", coll | vEven);                     // apply view ad hoc
+
+coll[0] = 0;                                                // modify coll
+std::println("coll: {}", coll);
+std::println("even: {}", coll | vEven);                     // apply view ad hoc
+\end{cpp}
+
+现在输出符合预期:
+
+\begin{shell}
+even: [4, 10]
+coll: [0, 4, 7, 10]
+even: [0, 4, 10]
+\end{shell}
+
+\mySamllsection{缓存视图在 const 状态下无法使用}
+
+由于调用 \inlcpp{begin()}(作为只读迭代的一部分或调用 \inlcpp{empty()})会修改缓存视图的内部状态,因此在视图为 \inlcpp{const} 时不能再调用 \inlcpp{begin()}。事实上,缓存视图在 \inlcpp{const} 状态下不可用;即便是纯粹的“读访问”也无法编译。
+
+考虑下面的示例:
+
+\filename{ranges/viewsconst1.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <ranges>
+
+void print(const auto& rg)    // note: const reference
+{
+  for (const auto& elem : rg) {
+    std::print("{} ", elem);
+  }
+  std::println("");
+}
+
+int main()
+{
+  std::vector<int> vec{0, 8, 1, 47, 11, 42, 2};
+
+  // passing containers works fine:
+  print(vec);                                                                // OK
+
+  // passing non-caching views works fine:
+  print(vec | std::views::take(3));                                          // OK
+  print(vec | std::views::drop(2) | std::views::take(3));                    // OK
+  print(vec | std::views::transform(std::negate{}));                         // OK
+
+  // passing caching views fails:
+  auto gt9 = [] (auto val) { return val > 9; };
+  print(vec | std::views::filter(gt9));                                      // compile-time ERROR
+
+  // although direct use of the caching view works fine:
+  for (int elem : vec | std::views::filter(gt9)) {                           // OK
+    std::print("{} ", elem);
+  }
+  std::println("");
+}
+\end{cpp}
+
+在这个程序中,我们首先定义一个 \inlcpp{print} 函数,把实参作为 const 引用接收(因为只读,这本应正常工作)。对容器以及前面几个视图和管道,都可以调用并使用这个函数。然而,传入 filter 视图时,调用 \inlcpp{print} 函数突然无法编译。
+
+最后一次调用表明:原则上你可以用 filter 视图遍历元素;问题只在于形参 \inlcpp{rg} 的 \inlcpp{const} 声明。
+
+其他任何函数,只要天真地把范围形参声明为 \inlcpp{const&}、而传入的是缓存视图,都会遇到同样问题。
+
+由于这个问题对普通程序员来说极不明显,刚开始使用视图时,像这样的基础代码就足以让人非常挫败。
+
+\mySamllsection{如何传递缓存视图}
+
+要让这里的 \inlcpp{print()} 之类函数正常工作,有几种办法。最简单的做法可能是使用万能引用/转发引用(不用 \inlcpp{const} 声明,而是用两个 \&):
+
+\begin{cpp}
+void print(auto&& rg)        // note: universal reference
+{
+  for (const auto& elem : coll) {
+    std::print("{} ", elem);
+  }
+  std::println("");
+}
+\end{cpp}
+
+万能引用(C++ 标准中称为转发引用)可以统一引用左值(具名对象)和右值(临时对象以及用 \inlcpp{std::move()} 标记的对象),而不把它们设为 const。有了这种声明,因对 const 视图“读访问”而产生的所有编译期错误都会消失。
+
+如果使用传统模板形参,相应代码如下:
+
+\begin{cpp}
+template<typename CollT>
+void print(CollT&& coll)
+{
+  ...
+}
+\end{cpp}
+
+你可能会奇怪:为什么用 \inlcpp{std::println()} 的示例对 filter 视图或其他任何缓存视图都能正常工作?它们不也应当失败吗?毕竟,为避免传入容器时开销过大的复制,\inlcpp{std::println()} 似乎也应当把待打印集合作为 const 引用接收。
+
+其实,为支持缓存视图以及其他 \inlcpp{begin()} 属于“修改性读”的集合类型(例如从流读取的视图,或 \inlcpp{std::generator<>} 协程接口类),处理范围的标准只读函数不再把集合作为 \inlcpp{const&} 接收,而是改用万能引用:用 \inlcpp{&&} 声明,但不带 \inlcpp{const}。注意不能直接用 \inlcpp{&},因为那对临时对象(右值)无法编译。
+
+由于缓存视图以及其他具有“修改性读访问”的视图,把形参声明为 \inlcpp{const&} 这种 const 正确性做法正逐渐被淘汰。在 \inlcpp{std::println()} 和 ranges 命名空间中声明的算法等函数里,已经能看到这一点。视图破坏了 const 正确性。
+
+\mySamllsection{缓存可能取决于具体上下文}
+
+缓存(以及能否进行 const 迭代)可能取决于底层范围的类别,或视图应用的顺序。考虑下面的示例:
+
+\filename{ranges/viewsconst2.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <list>
+#include <ranges>
+
+void print(const auto& rg)
+{
+  for (const auto& elem : rg) {
+    std::print("{} ", elem);
+  }
+  std::println("");
+}
+
+int main()
+{
+  std::vector<int> vec = {1, 2, 3, 4, 1, 2, 3, 4};
+  std::list<int> lst = {1, 2, 3, 4, 1, 2, 3, 4};
+
+  // some underlying ranges might not work:
+  print(vec | std::views::drop(2));                                         // OK
+  print(lst | std::views::drop(2));                                         // ERROR
+
+  // some compositions might not work:
+  print(vec | std::views::drop(1));                                         // OK
+  print(vec | std::views::lazy_split(3));                                   // OK
+  print(vec | std::views::drop(1) | std::views::lazy_split(3));             // OK
+  print(vec | std::views::lazy_split(3) | std::views::drop(1));             // ERROR
+}
+\end{cpp}
+
+\inlcpp{main()} 的第一部分表明:drop 视图只有在作用于不支持随机访问的范围时才缓存。把底层容器从向量换成链表,程序就无法再编译:
+
+\begin{cpp}
+std::vector<int> vec = {1, 2, 3, 4, 1, 2, 3, 4};
+std::list<int> lst = {1, 2, 3, 4, 1, 2, 3, 4};
+
+print(vec | std::views::drop(2));                                           // OK
+print(lst | std::views::drop(2));                                           // ERROR
+\end{cpp}
+
+第二部分表明:原本都能正常工作的视图,某种组合后可能突然无法编译。虽然各视图或许都能在某个范围上进行 const 迭代,但组合起来可能编译失败。更糟的是,能否编译可能取决于视图在管道中的顺序。在向量上,单独使用 drop 视图、单独使用 lazy-split 视图都可以 const 迭代;然而把两者组成管道时,一种顺序能正常工作,另一种顺序却无法编译:
+
+\begin{cpp}
+std::vector<int> vec = {1, 2, 3, 4, 1, 2, 3, 4};
+std::list<int> lst = {1, 2, 3, 4, 1, 2, 3, 4};
+
+print(vec | std::views::drop(1));                                               // OK
+print(vec | std::views::lazy_split(3));                                         // OK
+print(vec | std::views::drop(1) | std::views::lazy_split(3));                   // OK
+print(vec | std::views::lazy_split(3) | std::views::drop(1));                   // ERROR
+\end{cpp}
+
+具体问题在于:lazy-split 视图的迭代器至多是双向迭代器,不再支持随机访问。因此,作用于 lazy-split 视图上的 drop 视图会缓存,这使得无法以 const 引用方式把该范围传给函数。
+
+要弄清所有视图的前置条件和最终行为,几乎是不可能的;它们的行为各不相同。为更好地理解原理,本书在视图详解一章中记录了 C++23 引入视图的确切前置条件和最终类别。C++20 视图的类似信息可参见我的《C++20 - The Complete Guide》(\url{https://www.cppstd20.com})。
+
+\mySamllsection{缓存视图的并发使用}
+
+缓存 \inlcpp{begin()} 的一个后果是:看似读访问的并发访问可能变成错误,因为并发调用具有修改性的 \inlcpp{begin()} 具有未定义行为。
+
+考虑下面的示例:
+
+\begin{cpp}
+std::vector<int> coll{1, 4, 7, 10};
+
+auto even = [] (auto val) { return val % 2 == 0; };
+auto collEven = coll | std::views::filter(even);
+
+std::jthread t1{[&] {
+  std::println("{}", collEven);              // calls modifying begin()
+  ...
+}};
+
+std::println("{}", collEven);                                // ERROR: undefined behavior
+\end{cpp}
+
+由于线程 \inlcpp{t1} 和调用线程都可能通过打印集合而并发调用 \inlcpp{collEven} 的 \inlcpp{begin()},因此存在未定义行为。
+
+当然,函数的并发使用可能以更间接的方式发生。因此,在多线程环境中,对任意范围/视图的通用代码必须非常小心。
+
+同样,临时使用视图(这可能意味着把它们作为单独参数传入)可以避免这个问题:
+
+\begin{cpp}
+std::println("{}", coll | std::views::filter(even)); // OK in concurrent code
+\end{cpp}
+
+避免问题的另一种办法,是确保使用不同的缓存视图对象。为此,只需创建视图的一份副本。
+
+要创建临时副本,可以使用新的 \inlcpp{auto()} 或 \inlcpp{auto{}} 特性:
+
+\begin{cpp}
+std::vector<int> coll{1, 4, 7, 10};
+
+auto even = [] (auto val) { return val % 2 == 0; };
+auto collEven = coll | std::views::filter(even);
+
+std::jthread t1{[&] {
+  std::println("{}", auto{collEven});               // OK
+  ...
+}};
+
+std::println("{}", auto{collEven});                       // OK
+\end{cpp}
+
+注意,在通用代码中,创建副本可能成为性能问题,甚至根本行不通:owning 视图不能复制,而复制作为容器的范围会逐个复制每一个元素。
+
+这种情况下,可以改为初始化一个子范围,它在内部保存范围求值后的 \inlcpp{begin()} 和 \inlcpp{end()}:
+
+\begin{cpp}
+...
+std::ranges::subrange sub{cachingView};                // evaluate begin() and end()
+
+std::jthread t1{[&] {
+  std::println("{}", sub);            // OK
+  ...
+}};
+
+std::println("{}", sub);                              // OK
+\end{cpp}
+
+是的,subrange 视图并不遵循“每个视图在 \inlcpp{std::views} 中都有一个辅助函数来创建、且名称以 \_view 结尾”的惯例。你必须直接把底层范围(或 begin 和 end)传给它的构造函数。
+
+\mySamllsection{缓存视图的修改}
+
+由于视图具有引用语义,修改底层范围始终可能带来问题。当然,当被引用的范围或其迭代器不复存在时,就不能再使用视图。
+
+当整体引用范围的视图缓存 \inlcpp{begin()} 或 \inlcpp{end()} 时,其有效性还取决于底层范围上调用 \inlcpp{begin()} 或 \inlcpp{end()} 所得迭代器的有效性。注意,\inlcpp{begin()} 和 \inlcpp{end()} 可能通过 \inlcpp{empty()}、\inlcpp{front()} 或索引运算符被间接调用。
+
+因此,在第一次访问元素(包括调用 \inlcpp{empty()})之后,修改操作必须极其谨慎。再次强调:访问本身是否只读并不重要。调用 \inlcpp{empty()} 或 \inlcpp{begin()} 时在内部缓存的值,在被引用范围被修改后就不再有效。
+
+遗憾的是,这会导致运行期错误。因此,正确行为要由程序员负责。做了错误的修改,可能导致程序未被良好定义地运行、对某些数据行为异常,甚至对其他对象造成致命访问。
+
+下面是一个使用 split 视图的小例子,它总是缓存 \inlcpp{begin()}:
+
+\filename{ranges/cachemod.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::vector<int> coll{1, 2, 3, 4, 1, 2, 3, 4};
+  std::println("coll:        {}", coll);
+
+  // define and USE view:
+  auto v = coll | std::views::split(3);
+  std::println("split(3):    {}", v);
+
+  // modify underlying range:
+  coll.erase(coll.begin());
+
+  // use view again:
+  std::println("1st removed: {}", coll);
+  std::println("split again: {}", v);
+}
+\end{cpp}
+
+该视图用传入的值作为分隔符,把底层集合的元素拆成多个子集合。因此程序预期输出为:
+
+\begin{shell}
+coll:        [1, 2, 3, 4, 1, 2, 3, 4]
+split(3):    [[1, 2], [4, 1, 2], [4]]
+1st removed: [2, 3, 4, 1, 2, 3, 4]
+split again: [[2], [4, 1, 2], [4]]
+\end{shell}
+
+然而,编译该示例通常会得到如下输出:\footnote{在特殊安全模式下(例如 gcc 使用 \code{-D\_GLIBCXX\_DEBUG}),编译器生成的程序可能在运行期附带错误信息而中止。}
+
+\begin{shell}
+coll:        [1, 2, 3, 4, 1, 2, 3, 4]
+split(3):    [[1, 2], [4, 1, 2], [4]]
+1st removed: [2, 3, 4, 1, 2, 3, 4]
+split again: [[2, 3], [1, 2], [4]]
+\end{shell}
+
+可以看到,修改之后视图不再正常工作:出现了一个本不该存在的 3,还少了一个 4。
+
+在下列情况下输出才是正确的:
+
+\begin{itemize}
+\item
+跳过第一次 \inlcpp{println()} 调用,因为这样 \inlcpp{begin()} 是在修改之后才缓存的;或者
+\item
+重新应用一个新的 split 视图,而不是再次复用 \inlcpp{v}:
+\begin{cpp}
+std::println("{}", coll | std::views::split(3));
+\end{cpp}
+\end{itemize}
+
+真正糟糕的是,这种影响可能取决于所用的具体值或底层范围的类型。以本例的细微改动为例:
+
+\begin{itemize}
+\item
+在向量上使用 \inlcpp{split(3)},通常得到上面看到的错误输出。
+
+\item
+在向量上使用 \inlcpp{split(1)},通常得到类似的错误输出。
+
+\item
+在链表上使用 \inlcpp{split(3)},通常看起来正常工作(但具有未定义行为)。
+
+\item
+在链表上使用 \inlcpp{split(1)},通常导致程序异常终止。
+
+\item
+在无序集合上使用 \inlcpp{split(3)},通常看起来正常工作(但具有未定义行为)。
+
+\item
+在无序集合上使用 \inlcpp{split(1)},在一个编译器上得到错误输出,在另一个编译器上则导致程序异常终止。
+\end{itemize}
+
+注意,如果在定义视图之后仅仅增加一次是否为空的检查,也会遇到同样问题:
+
+\begin{cpp}
+...
+auto v = coll | std::views::split(1);           // define view
+
+if (v.empty()) return;                               // OOPS: check whether the view is empty
+
+modify(coll);                                        // modify underlying range
+
+// use view again:
+std::println("split(3): {}", v);                     // Undefined Behavior for caching views
+\end{cpp}
+
+在使用范围和视图的通用代码中(可能看起来复杂得多、分布得也更分散),你不能再简单地增加一次是否为空的检查来跳过后续处理,因为这一增加可能导致错误而致命的行为。\footnote{就我个人而言,视图放弃 \inlcpp{empty()} 为只读这一保证,无疑是一个严重的设计失误。在基本函数的行为上损害早已确立的原则,纯粹是麻烦的来源。}
+
+专家或许能准确预见特定组合下会发生什么;但对普通程序员而言,这种五花八门的后果简直是一场噩梦。令人不安的后果包括:
+
+\begin{itemize}
+\item
+增加只读遍历(例如查看容器内容)可能改变程序行为。
+
+\item
+调用 \inlcpp{empty()} 检查是否为空可能改变程序行为。
+
+\item
+行为可能取决于具体值。即使多个测试用例运行良好,其他值也可能导致失败。
+
+\item
+是否存在缓存问题,只有在你确切知道哪些视图(可能)缓存时才能看出来。记住,缓存可能取决于范围类型或视图顺序。
+\end{itemize}
+
+同样,最佳方案是临时使用视图。这可能意味着:把视图与其应作用的集合分开传递。尤其在视图的生命周期内不要修改任何东西(但注意,用 as\_rvalue 视图移动元素会导致一次修改)。
+
+遗憾的是,即便临时使用视图,在使用 reverse 视图这类多次遍历的视图时,仍可能造成严重问题。这一点稍后再讨论。

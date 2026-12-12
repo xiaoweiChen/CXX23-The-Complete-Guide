@@ -1,0 +1,103 @@
+% 原文标题: 22.1 Literal Suffix uz for std::size_t
+
+在 C++ 中,表示大小的常用整数类型是 \inlcpp{std::size_t}。它是一个由实现定义的无符号整数类型,足以容纳任意对象以字节计的大小(\inlcpp{sizeof} 运算符所产生的类型)。许多其他函数也用它来处理大小。例如,字符串、容器和视图的 \inlcpp{size()} 成员函数的返回类型就是它。
+
+\mySamllsection{有符号与无符号参数推导}
+
+新的 \inlcpp{std::size_t} 后缀的一个好处,是在从实参推导模板参数时避免出错。
+
+考虑下面的示例:
+
+\begin{cpp}
+std::vector vec1{sizeof(long), sizeof(std::string), 64};              // 错误
+std::array arr1{sizeof(long), sizeof(std::string), 64};               // 错误
+\end{cpp}
+
+当我们把有符号和无符号值传入以初始化 \inlcpp{std::vector} 或 \inlcpp{std::array} 这类容器时,类模板参数推导会失败,因为它要求所有实参具有相同类型。这些初始化失败,是因为 \inlcpp{sizeof} 产生一个较大的无符号值,而 64 是 \inlcpp{int}。
+
+C++23 引入了新的字面量后缀 \inlcpp{uz},用于定义类型为 \inlcpp{std::size_t} 的字面量。它不区分大小写,因此也可以写成 \inlcpp{UZ}:
+
+\begin{cpp}
+auto a = 42uz;            // a 的类型为 std::size_t
+auto b = 42UZ;            // b 的类型为 std::size_t
+\end{cpp}
+
+使用这个字面量后,上面的示例可以正常工作,因为所有初始值现在具有相同类型:
+
+\begin{cpp}
+std::vector vec2{sizeof(long), sizeof(std::string), 64uz}; // 正确
+std::array arr2{sizeof(long), sizeof(std::string), 64uz};             // 正确
+\end{cpp}
+
+这方面的一个应用,是初始化带步长布局(stride layout)的 \inlcpp{std::mdspan}。
+
+\mySamllsection{比较有符号值与无符号值}
+
+把类型为 \inlcpp{std::size_t} 的值与有符号整数值比较时,可能出现问题,常常导致相应的编译器告警。典型示例如下:
+
+\begin{cpp}
+for (int i = 0; i < coll.size(); ++i) {                      // 可能告警
+  ...
+}
+\end{cpp}
+
+之所以告警,是因为表达式 \inlcpp{i < coll.size()} 比较了一个有符号值和一个无符号值。如果有符号值为负、或无符号值非常大,比较就可能出错。考虑下面的示例:
+
+\begin{cpp}
+int x = -7;
+unsigned y = 42;
+...
+if (x < y) ...        // 糟糕:x < y 结果为 false
+\end{cpp}
+
+出现这种行为的原因是:按(源自 C 语言的)规则比较有符号值与无符号值时,有符号值被转换为无符号类型,从而变成一个很大的正整数值。
+
+当我们用较小的下标迭代时,这个告警并非必要,因为把一个小的正整数值与 \inlcpp{coll.size()} 比较时,比较结果是正确的。不过编译器仍会告警,因为当 i 很大时,该比较会导致未定义行为。
+
+已经有多种方式可以避免告警:
+
+\begin{itemize}
+\item
+使用类型 \inlcpp{std::size_t}:
+\begin{cpp}
+for (std::size_t i = 0; i < coll.size(); ++i) { // 无告警
+  ...
+}
+\end{cpp}
+
+\item
+自 C++20 起,可以使用辅助函数 \inlcpp{std::ssize()}:
+\begin{cpp}
+for (int i = 0; i < std::ssize(coll); ++i) {           // 无告警
+  ...
+}
+\end{cpp}
+\end{itemize}
+
+然而,过去没有简便的方式来定义类型为 \inlcpp{std::size_t} 的字面量。借助新后缀,又多了一种避免上述告警的方式:
+
+\begin{cpp}
+for (auto i = 0uz; i < coll.size(); ++i) {                    // 无告警
+  ...
+}
+\end{cpp}
+
+\mySamllsection{字面量后缀 uz、UZ、z、Z 的细节}
+
+新的不区分大小写的字面量后缀 \inlcpp{uz} 定义类型为 \inlcpp{std::size_t} 的字面量。它不区分大小写,因此也可以写成 \inlcpp{UZ}:
+
+\begin{cpp}
+auto a = 42uz;          // a 的类型为 std::size_t
+auto b = 42UZ;          // b 的类型为 std::size_t
+\end{cpp}
+
+注意,新后缀是一个语言特性,并非由 C++ 标准库引入。因此,使用它不需要为命名空间 \inlcpp{std::literals} 编写 using 声明。
+
+此外,C++23 还为 \inlcpp{std::size_t} 对应的有符号类型引入了新的字面量后缀 \inlcpp{z}(也可以写成 \inlcpp{Z}):
+
+\begin{cpp}
+auto x = 42z;          // x 的类型为 std::size_t 对应的有符号类型
+auto y = 42Z;          // y 的类型为 std::size_t 对应的有符号类型
+\end{cpp}
+
+\inlcpp{std::size_t} 对应的有符号类型常被称为类型 \inlcpp{std::ssize_t}。不过,\inlcpp{std::ssize_t} 并不是 C++ 的官方类型;它通常随 POSIX 头文件引入,并且可能不同于 \inlcpp{std::ptrdiff_t}。

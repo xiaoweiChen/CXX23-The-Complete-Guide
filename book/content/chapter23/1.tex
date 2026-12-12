@@ -1,0 +1,207 @@
+% 原文标题: 23.1 Updates for String Types
+
+C++23 为字符串类型提供了一些更新。这些更新既适用于基本字符串类型(类型 \inlcpp{std::basic_string<>} 及其实例化,例如 \inlcpp{std::string}),也适用于字符串视图类型(\inlcpp{std::basic_string_view<>} 及其实例化,例如 \inlcpp{std::string_view})。
+
+事实上,C++23 为字符串类型引入了以下改进:
+
+\begin{itemize}
+\item
+字符串和字符串视图类型现在提供新的成员函数 \inlcpp{contains()}。
+
+\item
+字符串类型现在提供新的成员函数 \inlcpp{resize_and_overwrite()}。
+
+\item
+字符串类型现在支持 \inlcpp{from_range} 初始化。
+
+\item
+字符串类型现在提供用于整段范围的成员函数 \inlcpp{assign_range()}、\inlcpp{append_range()}、\inlcpp{insert_range()} 和 \inlcpp{replace_with_range()}。
+
+\item
+字符串的格式化输出现在支持“调试”标志。
+
+\item
+字符串类型现在可以用另一个字符串的被移动子集来初始化。
+
+\item
+用 \inlcpp{nullptr} 赋值或初始化将不再能通过编译。
+\end{itemize}
+
+下面的小节描述这些新的成员函数。
+
+\mySubsubsection{23.1.1}{字符串成员 contains()}
+
+C++20 为字符串和字符串视图引入了成员函数 \inlcpp{starts_with()} 和 \inlcpp{ends_with()}。C++23 现在引入了相应的成员函数 \inlcpp{contains()}。
+
+\inlcpp{contains()} 提供了一种简便方式,检查字符串类型内部是否存在一个字符子序列。可以与单个字符、字符串、字符串视图或有效的 C 字符串(以空字符结尾的字符序列)比较。
+
+例如:
+
+\begin{cpp}
+void foo(const std::string& s, std::string_view sub)
+{
+  if (s.contains('.')) {
+     ...
+  }
+  if (s.contains("QQQ")) {
+     ...
+  }
+  if (s.contains(sub)) {
+     ...
+  }
+}
+\end{cpp}
+
+下面这样的调用:
+
+\begin{cpp}
+if (s.contains('.'))        ...
+\end{cpp}
+
+等价于调用:
+
+\begin{cpp}
+if (s.find('.') != std::npos)          ...
+\end{cpp}
+
+使用 \inlcpp{contains()} 更易于编写和阅读。
+
+注意,C++23 还引入了新算法 \inlcpp{std::ranges::contains_subrange()},它支持传入谓词,以便检查与某个子字符串相比更小、更大或具有其他关系的字符子序列。
+
+\mySubsubsection{23.1.2}{字符串成员 resize\_and\_overwrite()}
+
+字符串有一个新的成员函数 \inlcpp{resize_and_overwrite()},用于改善调整字符串大小、并用新字符覆盖其值的性能:
+
+\begin{cpp}
+void string::resize_and_overwrite(std::size_t maxsize, OperationT op)
+\end{cpp}
+
+\begin{itemize}
+\item
+必要时,重新分配字符串的容量以适配新的 maxsize。
+
+\item
+用数据指针和请求的最大大小调用传入的操作:
+\begin{cpp}
+std::size_t op(char* data, std::size_t maxsize)
+\end{cpp}
+以覆盖旧字符、设置新字符,并返回最终的新大小。
+\end{itemize}
+
+考虑下面的程序:
+
+\filename{lib/resizeandoverwrite.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <charconv>
+#include <cctype>
+
+void traceStringData(const std::string& s)
+{
+    // 打印已分配内存中的所有字符:
+    std::print("[");
+    for (unsigned i = 0; i < s.capacity(); ++i) {
+      char c = s.data()[i];
+      if (c == '\0') c = 'T';         // 用 'T' 表示空终止符 '\0'
+      if (!std::isprint(c)) c = '?'; // 用 '?' 表示不可打印字符
+      std::print("{}", c);            // 其余情况按原样打印字符
+    }
+    // 展示哪些字符属于值:
+    std::println("]\n\"{}\"\n", std::string(s.size(), '^'));
+}
+
+int main()
+{
+    // 模拟一个含 25 个字符、空终止符和额外内存的字符串:
+    std::string s = "-------------------------T?????";
+    traceStringData(s);      // -------------------------T?????
+
+    // 把字符串调整为 10 个字符:
+    s.resize(10);
+    traceStringData(s);                //   ----------T--------------T?????
+
+    // 修补并调整字符串
+    s.resize_and_overwrite(20,                                    // 请求的最大大小
+                           [sz = s.size()](char* buf, std::size_t n) {
+                             std::to_chars(buf+2, buf+sz-2, n);   // 存入 "20"
+                             return 13;                           // 返回新大小
+                           });
+    traceStringData(s);      // --20------T--T-----------T?????
+}
+\end{cpp}
+
+借助 \inlcpp{traceStringData()},可以可视化字符串值当前内存中的内容。我们用 'T' 表示空终止符,用 '?' 表示不可打印字符。
+
+在 \inlcpp{main()} 中,我们初始化字符串 s,其大小是典型的初始容量:
+
+\begin{shell}
+[-------------------------T?????]
+"^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+\end{shell}
+
+然后调用普通的 \inlcpp{resize()} 成员函数,把 s 缩小:
+
+\begin{shell}
+[----------T--------------T?????]
+"^^^^^^^^^^"
+\end{shell}
+
+随后,我们调用 \inlcpp{resize_and_overwrite()},请求新的最大大小为 20 个字符。如果该请求大小与当前容量不匹配,函数会分配新内存,并把旧内容(末尾的空终止符除外)拷贝到新内存。
+
+在传入的操作内部,我们必须初始化直到最终新大小的所有新的未确定字符,并返回该大小。此外,我们可以覆盖旧内容中的所有字符。
+
+在这个示例中,我们用请求的最大大小修补原先值的内容,并返回一个新大小;该大小小于请求值,也小于初始大小,因此所有字符都被初始化。\inlcpp{resize_and_overwrite()} 用返回的大小更新 s 的大小,并写入新的空终止符。得到如下输出:
+
+\begin{shell}
+[--20------T--T-----------T?????]
+"^^^^^^^^^^^^^"
+\end{shell}
+
+注意,旧的空终止符仍然在那里,因为我们只用 "20" 覆盖了两个字符。
+
+如果请求的最大大小大于调用前的容量,那么只有按旧大小计的字符被拷贝到新位置。其后的所有字符取值未确定。例如,考虑改为请求最多 40 个字符:
+
+\begin{cpp}
+s.resize_and_overwrite(40,
+                     [sz = s.size()](char* buf, std::size_t n) {
+                       std::to_chars(buf+2, buf+sz-2, n);
+                       return 13;
+                     });
+\end{cpp}
+
+只有到字符串旧末尾为止的 10 个字符被拷贝,因此在新的空终止符之前和之后,s 都会处于字符值未定义的状态。这可能看起来如下:
+
+\begin{shell}
+[--40------T??TTT^^^^^^^^^^^^^^^^^^T??TT?TTTATTTTTTT??Q???TT??Q???]
+"^^^^^^^^^^^^^"
+\end{shell}
+
+该示例表明,必须小心避免未定义行为:
+
+\begin{itemize}
+\item
+第一个参数必须足够大,以容纳完整的结果字符串。
+
+\item
+在操作内部,必须覆盖直到新返回大小的所有新的未确定字符。
+
+\item
+操作只能返回小于等于请求新大小的值。
+
+\item
+在操作内部,不允许访问所操作的字符串,因为你正处于修改过程之中。
+\end{itemize}
+
+该函数的收益体现在追加多个字符串时。没有这个函数,你只能:
+
+\begin{itemize}
+\item
+调用 \inlcpp{resize()} 并修补每个新字符串,这会在字符最终被覆盖之前不必要地初始化它们。
+
+\item
+调用 \inlcpp{reserve()} 并追加每个新字符串,这会检查容量并多次存入空终止符。
+\end{itemize}
+
+借助这个函数,我们既不会在覆盖字符之前先初始化它们,也不会多次检查容量并存入空终止符。在普通应用程序中,这一收益可能并不值得;但在某些上下文里,每一点微小的性能改善都有帮助。

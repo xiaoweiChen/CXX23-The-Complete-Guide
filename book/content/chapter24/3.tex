@@ -1,0 +1,240 @@
+% 原文标题: 24.3 Static operator(), operator[], and Static Lambdas
+
+在 C++23 之前,实现运算符的成员函数不能是静态的。而自 C++23 起,\inlcpp{operator()} 和 \inlcpp{operator[]} 可以是静态的。因此,lambda 现在也可以是静态的。
+
+\mySubsubsection{24.3.1}{静态 operator() 的动机}
+
+把运算符实现为成员函数时,第一个或唯一操作数就是调用该成员函数的对象。实现“像函数一样使用我”的运算符 \inlcpp{operator()} 时,我们因此传入一个对象,并对其调用运算符。这个对象及其数据可以作为 \code{*this} 使用,或按新的显式对象参数语法,作为通常称为 self 的参数使用。
+
+然而,C++ 定义了越来越多完全不持有数据的函数对象。整体功能并不依赖于所调用运算符的函数对象的状态。因此,调用时不必传入一个函数对象。
+
+如果编译器看到对象根本未被使用,通常可以优化掉对象的传递。不过,编译器并不被要求执行这一优化;如果函数调用运算符的实现不可见,就无法完成该优化。
+
+为此,C++23 引入了把 \inlcpp{operator()} 声明为静态成员函数的能力。
+
+例如,考虑下面这样声明和使用函数对象 SquareFO:
+
+\begin{cpp}
+class SquareFO {
+  public:
+   int operator() (int x) const;          // 普通成员运算符
+};
+auto foo(int i)
+{
+  return SquareFO{}(i);
+}
+\end{cpp}
+
+生成的汇编代码可能(即使开启优化)如下(这里使用 gcc 编译器):
+
+\begin{shell}
+"foo(int)":
+        sub        rsp, 24
+        mov        esi, edi
+        lea        rdi, [rsp+15]
+        call       "SquareFO::operator()(int) const"
+        add        rsp, 24
+        ret
+\end{shell}
+
+在调用 operator() 之前,代码在栈上放置了一个新对象(移动栈指针 rsp,并用零初始化传入参数)。调用 operator() 之后再调整栈指针。然而,其实完全可以不借助任何临时对象直接调用 operator()。
+
+使用把 this 推导为显式对象参数的新特性时,生成的代码看起来相同:
+
+\begin{cpp}
+class SquareFO {
+  public:
+    int operator() (this const SquareFO&, int x);
+};
+\end{cpp}
+
+\mySubsubsection{24.3.2}{使用静态 operator()}
+
+C++23 允许程序员把 \inlcpp{operator()} 声明为静态成员函数。由于静态成员函数没有隐式 this 参数,调用 operator() 就避免了创建临时函数对象的开销。
+
+现在可以这样声明成员函数:
+
+\begin{cpp}
+class SquareFO {
+  public:
+    static int operator() (int x); // 静态运算符
+};
+
+auto foo(int i)
+{
+  return SquareFO{}(i);
+}
+\end{cpp}
+
+注意,当运算符声明为静态成员时,参数后面的 const 限定符就去掉了,因为这不再是对限定对象调用的成员函数:
+
+调用
+
+\begin{cpp}
+SquareFO{}(i);
+\end{cpp}
+
+现在等价于调用
+
+\begin{cpp}
+SquareFO{}.operator()(i);
+\end{cpp}
+
+或直接
+
+\begin{cpp}
+SquareFO::operator()(i);
+\end{cpp}
+
+因此,生成的代码现在如下(仍使用 gcc 编译器):
+
+\begin{shell}
+"foo(int)":
+        jmp        "SquareFO::operator()(int)"
+\end{shell}
+
+注意,在这个示例中之所以能看到差异,是因为编译器看不到 operator() 的实现。当函数实现对编译器可见时,编译器可以看出函数对象未被使用,并据此优化代码(通常甚至会把整个函数调用优化掉)。不过这一点并不保证;因此即使对于更复杂的内联函数对象,把它们声明为静态也可能改善生成的代码。
+
+\mySubsubsection{24.3.3}{静态 lambda}
+
+lambda 是函数对象。定义 lambda 时,会生成相应的闭包类型,其中定义了以 lambda 定义函数体代码实现的 operator()。
+
+为支持新生成的 operator() 可以是静态的,lambda 现在可以是静态的。其效果是:静态 lambda 生成一个静态 operator()。
+
+考虑下面的 lambda 定义(完整示例见 \filename{lang/lambda.cpp}):
+
+\begin{cpp}
+auto square1 = [] (auto x) {                           // 非静态 lambda
+                     return x * x;
+                  };
+
+square1(7);       // 调用 lambda
+\end{cpp}
+
+这段代码等价于下面的代码:
+
+\begin{cpp}
+class Lambda1??? {                                          // 生成的闭包类型
+  public:
+    ...
+    constexpr auto operator() (auto x) const {               // 带函数调用运算符
+       return x * x;
+    }
+};
+
+Lambda1???{}.operator()(7);            // 调用 lambda
+\end{cpp}
+
+类名 Lambda1??? 是编译器为生成的闭包类型选择的名字(因此 lambda 的类型通常必须用 auto 定义)。注意,自 C++17 起,只要 lambda 函数体未使用编译期代码不允许的特性,lambda 就隐式为 constexpr。
+
+借助把 lambda 定义为静态的新能力,代码现在如下(完整示例见 \filename{lang/lambdastatic.cpp}):
+
+\begin{cpp}
+auto square2 = [] (auto x) static {                   // 静态 lambda
+                    return x * x;
+                 };
+
+square2(7);       // 调用 lambda
+\end{cpp}
+
+这段代码等价于下面的代码:
+
+\begin{cpp}
+class Lambda2??? {                                          // 生成的闭包类型
+  public:
+    ...
+    static constexpr auto operator() (auto x) {              // 带静态函数调用运算符
+       return x * x;
+    }
+};
+
+Lambda2???::operator()(7);                                  // 调用 lambda
+\end{cpp}
+
+对于简单示例,除非关闭优化,通常看不到生成代码有任何差异。原因是:对于 lambda,编译器总能看到实现,并优化掉未使用的函数对象,甚至优化掉整个 lambda 调用。
+
+在不优化的情况下,lambda 生成的 operator() 汇编代码可能如下不同(这里使用 Visual C++ 编译器):
+
+非静态版本:
+
+\begin{shell}
+square1::<lambda>::operator()(int)const           PROC
+        mov     DWORD PTR [rsp+16], edx
+        mov     QWORD PTR [rsp+8], rcx
+        mov     eax, DWORD PTR x$[rsp]
+        imul    eax, DWORD PTR x$[rsp]
+        ret     0
+square1::<lambda>::operator()(int)const           ENDP
+\end{shell}
+
+静态版本:
+
+\begin{shell}
+static square2::<lambda>::operator()(int) PROC
+        mov     DWORD PTR [rsp+8], ecx
+        mov     eax, DWORD PTR x$[rsp]
+        imul    eax, DWORD PTR x$[rsp]
+        ret     0
+static square2::<lambda>::operator()(int) ENDP
+\end{shell}
+
+注意,带捕获的 lambda 不能是静态的。
+
+\mySubsubsection{24.3.4}{静态 operator[]}
+
+C++23 也允许程序员把 \inlcpp{operator[]} 声明为静态成员函数。通常只有当该运算符像函数调用运算符一样使用、而不是访问类数组对象中的元素时,这样做才有意义。
+
+例如:
+
+\begin{cpp}
+class SquareFO {
+  public:
+    static int operator[] (int val);
+};
+
+SquareFO square;
+...
+process(square[i]);
+\end{cpp}
+
+与 operator() 一样,调用
+
+\begin{cpp}
+square[i];
+\end{cpp}
+
+等价于调用
+
+\begin{cpp}
+SquareFO{}.operator[](i);
+\end{cpp}
+
+或直接
+
+\begin{cpp}
+SquareFO::operator[](i);
+\end{cpp}
+
+其效果同样是:调用避免了创建临时函数对象的开销。
+
+注意,静态版本也支持多个下标参数。
+
+\mySubsubsection{24.3.5}{静态 operator() 和 operator[] 的细节}
+
+到目前为止,唯一可以定义为静态成员函数的运算符是 \inlcpp{operator()} 和 \inlcpp{operator[]}。原因是:函数调用运算符(无论用 () 还是 [] 实现)是一种非常特殊的情况,因为函数对象的常见目的就是表现得像一个函数;很多时候并不需要也不会使用额外状态。
+
+支持(静态成员函数的)所有通常特性:
+
+\begin{itemize}
+\item
+运算符可以有任意数量、任意类型的参数(注意,自 C++23 起,这一点也适用于 \inlcpp{operator[]})。
+
+\item
+运算符可以是 constexpr 或 consteval。
+
+\item
+运算符可以重载。不过,不能用相同参数重载某个成员函数的静态版本和非静态版本。
+
+\item
+不能使用推导指南(deduction guide)。
+\end{itemize}

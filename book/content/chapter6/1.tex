@@ -1,0 +1,268 @@
+% 原文标题: 6.1 Multi-Dimensional Operator []
+
+许多编程语言都提供了多维下标操作符。通过书写
+
+\begin{cpp}
+data[x, y, z]
+\end{cpp}
+
+就可以在三维数组/对象 \inlcpp{data} 中访问某个特定元素。
+
+在 C++23 之前,C++ 并不支持这种写法。现有库只能采用以下方式之一作为变通:
+
+\begin{itemize}
+\item
+\inlcpp{data[x][y][z]}:对三维数组以及它的二维、一维子集分别调用三个不同的下标操作符。
+
+\item
+\inlcpp{data(x, y, z)}:定义一个函数调用操作符,借助逗号操作符接受多个下标,就像 Fortran 或 Matlab 语言那样。
+
+\item
+\inlcpp{data[{x, y, z}]}:使用一个数组访问操作符,接受 tuple 或类似 tuple 的聚合类型作为下标。
+\end{itemize}
+
+所有这些方式都有显著缺点:语法不直观、使用复杂、可能带来不必要的开销,和/或容易出错。
+
+C++23 引入了对多维下标操作符的支持。你可以定义并实现带多个参数(每个下标对应一个参数)的下标操作符,并用多个以逗号分隔的实参来调用它。
+
+新的多维数组视图类型 \inlcpp{std::mdspan} 就在其接口中使用了这一特性。
+
+\mySubsubsection{6.1.1}{多维 operator[] 的基本示例}
+
+下面是为一个简单的二维泛型数组类型定义多维下标操作符的示例:
+
+\filename{lang/array2d.hpp}
+
+\begin{cpp}
+#include <print>
+#include <array>
+#include <exception>
+#include <string>
+
+template<typename T, int SZ1, int SZ2>
+requires (SZ1 > 0 && SZ2 > 0)
+class Array2D
+{
+  std::array<T, SZ1 * SZ2> data = {};
+ public:
+  Array2D() = default;
+  Array2D(auto... args)
+    : data{args...} {
+  }
+
+  // read access for two dimensions:
+  const auto& operator[] (int x, int y) const {
+    if (x < 0 || x >= SZ1) {
+      throw std::out_of_range{"invalid row " + std::to_string(x)};
+    }
+    if (y < 0 || y >= SZ2) {
+      throw std::out_of_range{"invalid column " + std::to_string(y)};
+    }
+    return data[x * SZ2 + y];
+  }
+
+  // write access for two dimensions:
+  auto& operator[] (int x, int y) {
+    if (x < 0 || x >= SZ1) {
+      throw std::out_of_range{"invalid row " + std::to_string(x)};
+    }
+    if (y < 0 || y >= SZ2) {
+      throw std::out_of_range{"invalid column " + std::to_string(y)};
+    }
+    return data[x * SZ2 + y];
+  }
+
+  void print() const {
+    std::println("{}", data);
+  }
+};
+\end{cpp}
+
+通过为两个参数定义成员 \inlcpp{operator[]},我们就声明:对于 \inlcpp{Array2D} 类型的对象,可以向下标操作符传入两个下标:
+
+\begin{cpp}
+template<typename T, int SZ1, int SZ2>
+...
+class Array2D
+{
+  ...
+  const auto& operator[] (int x, int y) const { ... }
+  auto& operator[] (int x, int y) { ... }
+};
+\end{cpp}
+
+下面是调用这些操作符的方式:
+
+\filename{lang/array2d.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include "array2d.hpp"
+
+int main()
+{
+  Array2D<std::string, 2, 3> arr{"Tic", "Tac", "Toe"};
+  arr.print();
+
+  std::cout << arr[0, 1] << '\n';
+
+  arr[1, 2] = "End";
+  arr.print();
+}
+\end{cpp}
+
+只需向下标操作符传入多个实参即可:
+
+\begin{cpp}
+std::cout << arr[0, 1] << '\n';
+...
+arr[1, 2] = "End";
+\end{cpp}
+
+\mySubsubsection{6.1.2}{多维 operator[] 的增强示例}
+
+多维下标操作符可以使用任意数量的实参(包括零个),以及任意类型。考虑下面的示例:
+
+\filename{lang/subscript.hpp}
+
+\begin{cpp}
+#include <string>
+#include <vector>
+#include <map>
+
+class Data {
+  std::map<std::string, std::vector<std::string>> data;
+ public:
+  Data() = default;
+
+  void insert(const std::string& key, const std::vector<std::string>& val) {
+    data[key] = val;
+  }
+
+  char operator[] (const std::string& key, std::size_t x, std::size_t y) const {
+    return data.at(key).at(x).at(y);
+  }
+};
+\end{cpp}
+
+在所定义的下标成员操作符中,我们接收一个键、该键对应集合中字符串的下标,以及该字符串中字符的下标:
+
+\begin{cpp}
+class Data {
+  std::map<std::string, std::vector<std::string>> data;
+ public:
+  ...
+  char operator[] (const std::string& key, std::size_t x, std::size_t y) const {
+    return data.at(key).at(x).at(y);
+  }
+};
+\end{cpp}
+
+于是,我们可以取给定键对应的第 n 个关联字符串中的某个特定字符。使用方式如下:
+
+\filename{lang/subscript.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include "subscript.hpp"
+
+int main()
+{
+  Data dat;
+  dat.insert("game", {"tic", "tac", "toe"});
+  dat.insert("ok",   {"OK"});
+  dat.insert("end", {"the", "last"});
+
+  std::cout << dat["game", 1, 1] << '\n';
+}
+\end{cpp}
+
+该示例打印与 "game" 关联的第二个字符串 "tac" 中的字符 a。
+
+在这个示例中,也可以借助可变模板参数进行间接调用:
+
+\begin{cpp}
+void print(auto obj, auto... idx)
+{
+  std::cout << obj[idx...] << '\n';
+}
+
+Data dat;
+...
+print(dat, "game", 1, 1);   // calls dat["game", 1, 1]
+\end{cpp}
+
+\mySubsubsection{6.1.3}{多维 operator[] 的规则}
+
+下标操作符可以有任意数量的实参:可以没有实参,可以使用不同类型的实参,也可以使用可变数量的实参:
+
+\begin{cpp}
+class MyType
+{
+ public:
+  ...
+  const auto& operator[] () const {
+    return "none";
+  }
+
+  const auto& operator[] (const std::string&, int, double) const {
+    return "diff";
+  }
+
+  const auto& operator[] (const auto&...) const {
+    return "many";
+  }
+};
+
+std::cout << x[] << '\n';                  // "none"
+std::string s = "truth";
+std::cout << x[s, 42, 0.0] << '\n';        // "diff"
+std::cout << x[7, "hello", 3.3] << '\n';   // "many"
+\end{cpp}
+
+重载解析的常规规则同样适用。例如,模板比类型转换更匹配:
+
+\begin{cpp}
+std::cout << x["truth", 42, 0.0] << '\n';  // "many"
+\end{cpp}
+
+成员函数参数的常规规则也同样适用。例如,可以使用默认实参,也可以重载多个声明。
+
+尽管如此,下标操作符只能定义为成员函数:
+
+\begin{cpp}
+class MyType
+{
+  ...
+};
+
+const auto& operator[] (const MyType& obj, int x, int y) {   // ERROR
+  ...
+}
+\end{cpp}
+
+对基本数据类型调用多维下标操作符是错误的:
+
+\begin{cpp}
+int a[10] = { ... };
+a[1, 1]                  // ERROR
+
+int b[3][3];
+b[1, 1]                  // ERROR
+\end{cpp}
+
+多维下标操作符也可以定义为静态 operator[]。
+
+\mySubsubsection{6.1.4}{多维 operator[] 的向后兼容性}
+
+引入多维下标操作符,在极少数情况下可能破坏既有代码。原因是:在 C++23 之前,就已经可以使用逗号分隔的下标列表。考虑下面的示例:
+
+\begin{cpp}
+std::array<int, 10> arr{1,2,3,4,5,6,7,8,9,10};
+
+std::cout << arr[2, 7];   // deprecated in C++20, ERROR since C++23
+\end{cpp}
+
+在 C++23 之前,表达式 \inlcpp{2, 7} 会被解释为使用逗号操作符,它可以把两个表达式合并为一个。规则是:先计算逗号前的表达式(2),再计算逗号后的表达式,结果是第二个表达式的结果。由于表达式 2 没有副作用,因此 \inlcpp{arr[2, 7]} 等价于 \inlcpp{arr[7]}。
+
+该特性在 C++20 中被弃用,不再允许在下标操作符内部使用。现在,它要么是错误;要么,如果定义了对应的成员函数,就被解释为调用多维下标操作符。

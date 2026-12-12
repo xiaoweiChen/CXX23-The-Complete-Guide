@@ -1,0 +1,224 @@
+% 原文标题: 19.4 Using Accessors
+
+作为另一种可选方式,可以为 mdspan 定义访问器。一旦多维索引被映射为底层数据的一维偏移,就可以用访问器实现如何用该偏移实际访问底层数据。通过这种方式,可以把访问映射到任意数据源,处理原子访问或特殊对齐要求,并把底层数据的生命周期与 mdspan 的生命周期绑定。
+
+\mySubsubsection{19.4.1}{默认访问器}
+
+下面是一个行为类似默认访问器 \inlcpp{std::default_accessor} 的访问器示例,假定底层数据存储在连续内存中:
+
+\filename{mdspan/defacc.hpp}
+
+\begin{cpp}
+#include <mdspan>
+#include <type_traits>
+
+template<typename ElemT>
+requires (!std::is_array_v<ElemT> && !std::is_abstract_v<ElemT>)
+struct DefAccessor
+{
+  // required accessor types:
+  using element_type = ElemT;                       // type of an elements
+  using reference = element_type&;                  // reference to an elements
+  using data_handle_type = element_type*;           // handle to the data/elements
+  using offset_policy = DefAccessor;                // type to deal with offsets
+
+  constexpr DefAccessor() noexcept = default;
+
+  template<typename OtherElemT>
+  requires std::is_convertible_v<OtherElemT(*)[], element_type(*)[]>
+  constexpr DefAccessor(DefAccessor<OtherElemT>) noexcept {
+  }
+
+  // element access:
+  constexpr reference access(data_handle_type p, std::size_t n) const noexcept {
+    return p[n];   // yield a reference to the n-th element starting with p
+  }
+
+  // define the effect offsets:
+  constexpr data_handle_type offset(data_handle_type p,
+                                   std::size_t n) const noexcept {
+    return p + n; // move the iterator forward by n elements
+  }
+};
+\end{cpp}
+
+可以看到,一个访问器必须指定以下几项:
+
+\begin{itemize}
+\item
+类型 \inlcpp{element_type}:完整对象类型(这里不允许抽象类或数组类型)。
+
+\item
+类型 \inlcpp{reference}:指向元素的引用类型。
+
+\item
+类型 \inlcpp{data_handle_type}:mdspan 用于标识数据基址的类型。
+
+\item
+成员函数 \inlcpp{access(ptr, idx)}:针对某个值的访问操作,返回一个引用。
+
+\item
+成员函数 \inlcpp{offset(ptr, idx)}:返回带偏移的数据句柄的操作(C++26 中将用于子 mdspan)。
+
+\item
+类型 \inlcpp{offset_policy}:定义如何处理偏移的类型。
+\end{itemize}
+
+可以这样使用该访问器:
+
+\filename{mdspan/mdspanacc.cpp}
+
+\begin{cpp}
+#include <vector>
+#include <mdspan>
+#include "print2d.hpp"
+#include "defacc.hpp"
+
+int main()
+{
+  std::vector coll = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+
+  // define mdspan using a specific accessor type:
+  std::mdspan<int, std::dextents<std::size_t, 2>,
+              std::layout_left,
+              DefAccessor<int>> mds{coll.data(), coll.size()/3, 3};
+
+  print2D(mds);
+}
+\end{cpp}
+
+\mySubsubsection{19.4.2}{控制底层数据生命周期的访问器}
+
+作为另一个示例,来看访问器如何控制底层数据的生命周期(这里即存储数据的底层内存)。
+
+思路是实现一个拥有底层数据的访问器。不过,由于 mdspan 具有引用语义,必须确保 mdspan 及其访问器的副本仍然引用同一份底层数据。为此,需要使用类似共享指针、持有底层数据的东西。
+
+下面是这样一个访问器的完整示例:
+
+\filename{mdspan/memacc.hpp}
+
+\begin{cpp}
+#include <vector>
+#include <memory>
+#include <concepts>
+#include <mdspan>
+#include <type_traits>
+
+template<std::integral ElemT>
+class MemoryAccessor
+{
+ private:
+  using DataT = std::vector<ElemT>;                // type of the underlying data source
+  std::shared_ptr<DataT> spData{};                 // shared pointer to the underlying vector
+  std::size_t size = 0;                            // current number of elements
+
+ public:
+  // required accessor types:
+  using element_type = ElemT;                                     // type of an element
+  using reference = ElemT&;                                       // reference to an element
+  using data_handle_type = DataT::iterator;                       // handle to the data/elements
+  using offset_policy = MemoryAccessor<ElemT>;                    // type to deal with offsets
+
+  // constructor
+  // - allocate and initialize underlying data source with dummy values
+  constexpr MemoryAccessor(std::size_t sz) noexcept
+   : size{sz} {
+    spData.reset(new DataT(size)); // MUST be parentheses, no braces
+    // dummy initialization with 1 2 3 ... :
+    for (auto i = 0uz; i < size; ++i) {
+      (*spData)[i] = static_cast<ElemT>(i+1);
+    }
+  }
+
+  // initial handle to pass to the mdspan:
+  data_handle_type dataHandle() const {
+    return (*spData).begin();
+  }
+
+  // element access:
+  constexpr reference access(data_handle_type p, std::size_t n) const noexcept {
+    return *(p + n);   // yield a reference to the n-th element starting with p
+  }
+
+  // define the effect of offsets:
+  constexpr typename offset_policy::data_handle_type
+  offset(data_handle_type p, std::size_t n) const noexcept {
+    return p + n;      // move the iterator forward by n elements
+  }
+};
+\end{cpp}
+
+该访问器分配一个所请求大小的 vector 作为底层数据,大小传入访问器。数据本身(用于演示目的)用 1 到所请求大小的值初始化。
+
+用该 vector 初始化一个共享指针后,可以确保两件事:
+
+\begin{itemize}
+\item
+访问器的所有副本都引用同一份数据。
+
+\item
+vector 的生命周期随最后一个使用它的访问器(因而也是最后一个 mdspan)结束。
+\end{itemize}
+
+该访问器的初始化和使用如下:
+
+\filename{mdspan/memacc.cpp}
+
+\begin{cpp}
+#include <mdspan>
+#include "print2d.hpp"
+#include "memacc.hpp"
+
+int main()
+{
+  // initialize the accessor holding memory of the necessary size:
+  std::layout_right::mapping layout{std::extents{4, 3}};
+  MemoryAccessor<int> acc{layout.required_span_size()};
+
+  // initialize an mdspan with the accessor:
+  std::mdspan mds(acc.dataHandle(), layout, acc);
+
+  // print its initial content:
+  print2D(mds);
+}
+\end{cpp}
+
+首先初始化访问器:
+
+\begin{cpp}
+std::layout_right::mapping layout{std::extents{4, 3}};
+MemoryAccessor<int> acc{layout.required_span_size()};
+\end{cpp}
+
+我们初始化一个映射,稍后也要用它初始化 mdspan,以便把所需大小传给访问器的构造函数。
+
+mdspan 的初始化如下:
+
+\begin{cpp}
+std::mdspan mds(acc.dataHandle(), layout, acc);
+\end{cpp}
+
+可以看到,第一个实参引用底层数据的基址。由于这份数据位于访问器内部,我们借助成员函数 \inlcpp{dataHandle()} 传入。
+
+我们本质上初始化的 mdspan 类型如下:
+
+\begin{cpp}
+std::mdspan<int, decltype(ext),
+                std::layout_right,
+                decltype(acc)>
+          mds(acc.dataHandle(), layout, acc);
+\end{cpp}
+
+打印内容时可以看到,我们的实现用从 1 开始的升序值初始化底层数据。输出如下:
+
+\begin{shell}
+mdspan of 4 rows:
+  1 2 3
+  4 5 6
+  7 8 9
+  10 11 12
+\end{shell}
+
+处理访问器的方式还有很多。可以实现引用任意类型的传入底层数据源的访问器。
+
+不过要注意,数据句柄应使用廉价复制的类型,因为它是按值传递的。例如,把共享指针用作数据句柄并不是好做法,因为复制它们开销很大。\footnote{复制共享指针开销很大,因为必须修改一个共享的原子引用计数。这样的原子操作可能使代码非常慢。}

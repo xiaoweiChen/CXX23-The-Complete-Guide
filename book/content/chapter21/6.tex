@@ -1,0 +1,508 @@
+% 原文标题: 21.6 Flat Sets and Flat Multisets in Detail
+
+本节记录扁平集合和扁平多重集合 API 的全部细节。
+
+\mySubsubsection{21.6.1}{声明扁平集合和多重集合}
+
+要使用扁平集合或多重集合,必须包含头文件
+
+\begin{cpp}
+#include <flat_set>
+\end{cpp}
+
+其中,这些类型在命名空间 \inlcpp{std} 内定义为类模板:
+
+\begin{cpp}
+namespace std {
+   template<typename ValT,
+            typename Compare = less<ValT>,
+            typename Container = vector<ValT>>
+    class flat_set;
+
+   template<typename ValT,
+            typename Compare = less<ValT>,
+            typename Container = vector<ValT>>
+    class flat_multiset;
+}
+\end{cpp}
+
+前两个模板参数与相应的关联容器相同:
+
+\begin{itemize}
+\item
+第一个模板参数是元素类型。
+
+\item
+可选的第二个模板参数定义排序准则。
+
+\item
+可选的第三个模板参数定义底层容器类型。
+\end{itemize}
+
+集合或多重集合的元素必须满足以下要求:
+
+\begin{itemize}
+\item
+元素必须可移动(movable)。
+
+\item
+元素必须能用排序准则比较。不过,不必满足概念 \inlcpp{std::sortable};支持 \inlcpp{operator <} 即可。
+\end{itemize}
+
+基于元素类型,定义了以下成员:
+
+\begin{itemize}
+\item
+类型 \inlcpp{value_type} 为: \inlcpp{ValT}
+\item
+类型 \inlcpp{reference} 为: \inlcpp{ValT&}
+\end{itemize}
+
+排序准则必须定义“严格弱序(strict weak ordering)”。排序准则也用于检查等价性:即如果两个值互不为小于关系,则二者相等。如果没有传入特殊排序准则,则使用默认准则 \inlcpp{std::less<>}。函数对象 \inlcpp{std::less<>} 通过用 \inlcpp{operator <} 比较元素来排序。
+
+对于多重集合,等价值元素的顺序是随机但稳定的。因此,插入和删除会保持等价元素的相对次序。
+
+底层容器必须是支持随机访问的顺序容器(例如支持 \inlcpp{push_back()} 和下标运算符)。支持类型 \inlcpp{std::vector} 和 \inlcpp{std::deque};不支持类型 \inlcpp{std::list} 或 \inlcpp{std::vector<bool>}。
+
+扁平集合没有分配器的模板参数。不过,你可以为底层容器指定分配器类型来使用分配器。
+
+\mySubsubsection{21.6.2}{扁平集合和多重集合的操作}
+
+本小节详细讨论扁平集合和多重集合的操作。
+
+\mySamllsection{创建、拷贝与销毁}
+
+表 21.1 列出了集合和多重集合的构造函数与析构函数。
+
+下面是一些可能的初始化示例:
+
+\filename{flat/flatsetinit.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <ranges>
+#include <flat_set>
+
+int main()
+{
+   // 从初始化列表初始化:
+   std::flat_set<std::string> fs1{"Kiev", "Tokyo", "Berlin", "Rio"};
+   std::println("fs1:   {}\n", fs1);
+
+   // 从范围/视图初始化:
+   std::vector<std::string> names{"tic", "tac", "toe"};
+   std::println("names: {}", names);
+   std::flat_set fs2{std::from_range, names};
+   std::println("fs2:   {}\n", fs2);
+
+   // 用升序排序准则初始化:
+   std::flat_set<std::string, std::greater<>>
+          fs3{std::from_range, names | std::views::stride(2)};
+   std::println("fs3:   {}\n", fs3);
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+fs1:      {"Berlin", "Kiev", "Rio", "Tokyo"}
+
+names: ["tic", "tac", "toe"]
+fs2:   {"tac", "tic", "toe"}
+
+fs3:      {"toe", "tic"}
+\end{shell}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{fset c} & 默认构造;创建一个空的扁平集合/多重集合 \\
+\code{fset c\{op\}} & 创建使用 op 作为排序准则的空扁平集合/多重集合 \\
+\code{fset c\{c2\}} & 拷贝构造;创建另一个同类型扁平集合/多重集合的拷贝(拷贝所有元素) \\
+\code{fset c\{rv\}} & 移动构造;创建同类型的新扁平集合/多重集合,取右值 rv 的内容 \\
+\code{fset c\{std::from\_range, rg\}} & 用范围 rg 的元素初始化扁平集合/多重集合(见 \code{std::from\_range}) \\
+\code{fset c\{std::from\_range, rg, op\}} & 用排序准则 op、由范围 rg 的元素初始化扁平集合/多重集合(见 \code{std::from\_range}) \\
+\code{fset c\{beg, end\}} & 用公共范围 [beg,end) 的元素初始化扁平集合/多重集合 \\
+\code{fset c\{beg, end, op\}} & 用排序准则 op、由范围 [beg,end) 的元素初始化扁平集合/多重集合 \\
+\code{fset c\{sorttag, beg, end\}} & 用已排序公共范围 [beg,end) 的元素初始化扁平集合/多重集合 \\
+\code{fset c\{sorttag, beg, end, op\}} & 用排序准则 op、由已排序范围 [beg,end) 的元素初始化扁平集合/多重集合 \\
+\code{fset c\{initlist\}} & 用初始化列表 initlist 的元素初始化扁平集合/多重集合 \\
+\code{fset c\{initlist, op\}} & 用排序准则 op、由初始化列表 initlist 的元素初始化扁平集合/多重集合 \\
+\code{fset c\{sorttag, initlist\}} & 用已排序初始化列表 initlist 的元素初始化扁平集合/多重集合 \\
+\code{fset c\{sorttag, initlist, op\}} & 用排序准则 op、由已排序初始化列表 initlist 的元素初始化扁平集合/多重集合 \\
+\code{fset c\{vals\}} & 用容器 vals 的元素初始化扁平集合/多重集合 \\
+\code{fset c\{vals, op\}} & 用排序准则 op、由容器 vals 的元素初始化扁平集合/多重集合 \\
+\code{fset c\{sorttag, vals\}} & 用已排序容器 vals 的元素初始化扁平集合/多重集合 \\
+\code{fset c\{sorttag, vals, op\}} & 用排序准则 op、由已排序容器 vals 的元素初始化扁平集合/多重集合 \\
+\code{c.\textasciitilde fset()} & 析构函数;销毁所有元素并释放内存 \\
+\bottomrule
+\end{longtable}
+
+表 21.1. 扁平集合和扁平多重集合的构造函数与析构函数
+
+正如 fs2 所示,有时可以使用类模板参数推导,从而无需指定元素类型。
+
+新的 \inlcpp{from_range} 构造函数允许程序员把一个范围整体传入,并减少陷阱(例如用花括号传入两个迭代器,可能被解释为持有迭代器作为元素)。或者,也可以使用针对范围首尾迭代器的构造函数。
+
+可以传入具体的排序准则。它必须是一个与第二个模板参数类型相匹配的函数对象。通常,排序准则由排序准则类型默认构造。如果没有传入特殊排序准则类型,则使用函数对象 \inlcpp{std::less<>},它用 \inlcpp{operator <} 按元素值排序。注意,排序准则也用于检查同一容器中两个元素的等价性(即查找重复元素)。
+
+所有构造函数也都在末尾带有一个额外的分配器参数。示例参见扁平容器使用分配器的小节。
+
+\mySamllsection{使用有序标签}
+
+\inlcpp{sorttag} 是一个标签类型,用于表明传入的元素已经有序(且无重复)。其确切类型和取值因扁平集合与扁平多重集合而异:
+
+\begin{itemize}
+\item
+对于扁平集合,必须使用 \inlcpp{std::sorted_unique}。
+\item
+对于扁平多重集合,必须使用 \inlcpp{std::sorted_equivalent}。
+\end{itemize}
+
+传入它的效果是:初始化跳过排序,从而具有线性而非 n-log-n 复杂度。如果已知初始元素有序,可以通过传入标签 \inlcpp{std::sorted_unique}(扁平集合)或 \inlcpp{std::sorted_equivalent}(扁平多重集合)来改善初始化性能。如果声称初始元素有序(且无重复)而实际上并非如此,则为未定义行为:
+
+\begin{cpp}
+std::flat_set fs4{std::sorted_unique, names};               // 未定义行为
+std::ranges::sort(names);
+std::flat_set fs5{std::sorted_unique, names};               // 正确
+\end{cpp}
+
+\mySamllsection{非修改操作}
+
+扁平集合和多重集合提供通常的非修改操作:查询规模相关方面并进行比较的操作(见表 21.2)。
+
+比较只提供给同类型容器。因此,值类型、排序准则和底层容器类型都必须相同,否则在编译期会发生类型错误。例如:
+
+\begin{cpp}
+std::flat_set<float, std::string> c1; // 排序准则: std::less<>
+std::flat_set<float, std::string, std::greater<float>> c2;
+...
+if (c1 == c2) {                                 // 错误:类型不同
+    ...
+}
+\end{cpp}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{c.empty()} & 返回容器是否为空(等价于 size()==0,但可能更快) \\
+\code{c.size()} & 返回当前元素数量 \\
+\code{c.max\_size()} & 返回可能的最大元素数量 \\
+\code{c1 == c2} & 返回 c1 是否等于 c2(也用于 !=) \\
+\code{c1 <=> c2} & 对容器 c1 与 c2 做三路比较(用于 <、>、<= 和 >=) \\
+\code{c.key\_comp()} & 返回比较准则 \\
+\code{c.value\_comp()} & 返回整体元素的比较准则 \\
+\bottomrule
+\end{longtable}
+
+表 21.2. 扁平集合和多重集合的非修改操作
+
+判断一个容器是否小于另一个容器,通过字典序比较(算法 \inlcpp{lexicographical_compare()})完成。要比较不同类型(排序准则不同)的容器,必须使用比较算法。
+
+对于扁平集合和多重集合,\inlcpp{key_comp()} 与 \inlcpp{value_comp()} 具有相同的返回类型。只有在扁平映射或扁平多重映射上调用时,返回类型才不同。
+
+\mySamllsection{搜索操作}
+
+扁平集合和扁平多重集合提供通常的搜索成员函数,性能良好,因为由于元素始终有序,它们可以使用二分查找(见表 21.3)。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{c.contains(val)} & 返回是否存在值为 val 的元素 \\
+\code{c.count(val)} & 返回值为 val 的元素数量 \\
+\code{c.find(val)} & 返回第一个值为 val 的元素位置(若未找到则返回 end()) \\
+\code{c.lower\_bound(val)} & 返回值为 val 的元素应插入的第一个位置(第一个值大于等于 val 的元素) \\
+\code{c.upper\_bound(val)} & 返回值为 val 的元素应插入的最后一个位置(第一个值大于 val 的元素) \\
+\code{c.equal\_range(val)} & 返回包含所有值等于 val 元素的范围(即值为 val 的元素应插入的首尾位置) \\
+\bottomrule
+\end{longtable}
+
+表 21.3. 扁平集合和多重集合的搜索操作
+
+成员函数 \inlcpp{find()} 搜索具有相应值的第一个元素,返回其迭代器位置。如果未找到这样的元素,\inlcpp{find()} 返回容器的 \inlcpp{end()}。
+
+\inlcpp{lower_bound()}、\inlcpp{upper_bound()} 和 \inlcpp{equal_range()} 的行为与集合上一致,返回等于 val 的元素子范围的起点和/或终点。对于扁平集合,该子范围总是没有元素或只有一个元素。
+
+与往常一样,所有这些成员函数也有通用形式,使传入的值可以直接与所有元素比较,而无需将其转换为元素类型(转换可能带来不必要的性能开销)。
+
+\mySamllsection{用迭代器访问元素}
+
+扁平集合和多重集合提供所有通常的迭代器及相应成员函数。表 21.4 列出了集合和多重集合提供的通常迭代器成员函数。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{c.begin()} & 返回指向第一个元素的随机访问迭代器 \\
+\code{c.end()} & 返回指向最后一个元素之后位置的随机访问迭代器 \\
+\code{c.cbegin()} & 返回指向第一个元素的常量随机访问迭代器 \\
+\code{c.cend()} & 返回指向最后一个元素之后位置的常量随机访问迭代器 \\
+\code{c.rbegin()} & 返回指向逆迭代第一个元素的反向迭代器 \\
+\code{c.rend()} & 返回指向逆迭代最后一个元素之后位置的反向迭代器 \\
+\code{c.crbegin()} & 返回指向逆迭代第一个元素的常量反向迭代器 \\
+\code{c.crend()} & 返回指向逆迭代最后一个元素之后位置的常量反向迭代器 \\
+\bottomrule
+\end{longtable}
+
+表 21.4. 扁平集合和多重集合的迭代器操作
+
+注意,与其他关联容器类不同,这些迭代器支持随机访问。因此,可以在需要前后跳转的算法和视图中使用它们。不过要注意,它们引用的是元素的 const 引用类型,因此使用迭代器时元素始终为 const。因此,不能使用对元素排序或以其他方式修改元素值的算法或视图。
+
+下面是使用基于范围的 for 循环访问元素的示例:
+
+\begin{cpp}
+std::flat_set<std::string, double> coll;
+...
+for (const auto& elem : coll) {
+   std::cout << "value: " << elem << '\n';
+}
+\end{cpp}
+
+使用迭代器的相应代码如下:
+
+\begin{cpp}
+for (auto pos = coll.begin(); pos != coll.end(); ++pos) {
+   std::cout << "value: " << *pos << '\n';
+}
+\end{cpp}
+
+\mySamllsection{修改值}
+
+注意,与传统集合不同,这里不支持节点句柄(node handle)。下面这样的代码不被扁平集合支持:
+
+\begin{cpp}
+std::set<std::string> s{"mango", "papaya", "apple"};
+...
+   // 修改集合元素:
+auto nh = s.extract("apple");              // nh 的类型为 decltype(s)::node_type
+nh.value() = "orange";
+s.insert(std::move(nh));                   // 移回(不带 move() 会报错)
+\end{cpp}
+
+对于扁平集合和扁平多重集合,必须先删除具有旧值的元素,再插入具有新值的元素。
+
+\mySamllsection{插入元素}
+
+表 21.5 列出了扁平集合和多重集合用于插入元素的操作。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{c.insert(val)} & 插入值 val 的拷贝,返回新元素的位置;对于扁平集合,还返回是否成功 \\
+\code{c.insert(pos, val)} & 插入值 val 的拷贝,返回新元素的位置(pos 作为提示,指向搜索应从何处开始) \\
+\code{c.insert(initlist)} & 插入初始化列表 initlist 中所有值的拷贝(无返回值) \\
+\code{c.insert(sorttag, initlist)} & 插入已排序初始化列表 initlist 中所有值的拷贝(无返回值) \\
+\code{c.insert(beg, end)} & 插入范围 [beg,end) 中所有值的拷贝(无返回值) \\
+\code{c.insert(sorttag, beg, end)} & 插入已排序范围 [beg,end) 中所有值的拷贝(无返回值) \\
+\code{c.insert\_range(rg)} & 插入范围 rg 中所有值的拷贝(无返回值) \\
+\code{c.emplace(args...)} & 用 args 初始化并插入新元素,返回新元素位置;对于扁平集合,还返回是否成功 \\
+\code{c.emplace\_hint(pos, args...)} & 用 args 初始化并插入新元素,返回新元素位置(pos 作为提示,指向搜索应从何处开始) \\
+\bottomrule
+\end{longtable}
+
+表 21.5. 扁平集合和多重集合的插入操作
+
+对于扁平多重集合,保证插入会保持等价元素的相对次序,且插入的元素放在已有等价值的末尾。
+
+要插入一个值,必须记住:在集合和多重集合内部,值被视为常量。你必须提供正确的类型,或者提供隐式或显式类型转换。
+
+与往常一样,\inlcpp{emplace()} 允许程序员通过传入用于初始化元素的参数来插入元素。
+
+\begin{cpp}
+std::flat_set<std::string> coll;
+...
+coll.emplace(20, '+');             // 插入一个含 20 个 + 字符的字符串
+\end{cpp}
+
+与关联式类集合容器一样,插入成员函数返回一个数据结构,其中包含指向新元素或已有元素的迭代器,以及一个布尔值,表示插入是否成功。例如:
+
+\begin{cpp}
+std::flat_set<std::string> coll;
+...
+auto val = "newval";
+auto [itor, success] = coll.insert(val);
+if (success) {
+   std::println("OK, could insert {}", val);
+}
+else {
+   std::println("OOPS, could not insert {} (value exists)", val);
+}
+\end{cpp}
+
+\inlcpp{insert_range()} 是类集合和类映射容器整体插入一个范围的新成员函数之一。例如:
+
+\begin{cpp}
+std::flat_set<int> fs;
+...
+fs.insert_range(std::views::iota(1,100) | std::views::filter(isPrime));
+\end{cpp}
+
+与关联和无序容器不同,插入操作可能抛出,因为后面甚至所有元素都可能被移动。这导致插入具有线性复杂度(如果插入多个未排序元素,再加上 n-log-n),并可能抛出异常。
+
+对于扁平多重集合,所有插入操作都保持等价元素的相对次序。调用 \inlcpp{insert(val)} 或 \inlcpp{emplace(args...)} 保证新元素插入在等价元素范围的末尾。
+
+\mySamllsection{删除元素}
+
+表 21.6 列出了扁平集合和多重集合用于删除元素的操作。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{c.erase(val)} & 删除所有等于 val 的元素,返回被删除元素的数量 \\
+\code{c.erase(pos)} & 删除迭代器位置 pos 处的元素,返回下一个位置 \\
+\code{c.erase(beg, end)} & 删除范围 [beg,end) 中的所有元素,返回下一个位置 \\
+\code{erase\_if(c, pred)} & 删除满足谓词 pred 的所有元素 \\
+\code{c.clear()} & 删除所有元素(清空容器) \\
+\bottomrule
+\end{longtable}
+
+表 21.6. 扁平集合和多重集合的删除操作
+
+与关联和无序容器不同,删除操作可能抛出,因为后面的所有元素都必须移动以填补空隙。这导致删除具有线性复杂度,并可能抛出异常。
+
+对于扁平多重集合,所有删除操作都保持等价元素的相对次序。
+
+要删除具有某一值的元素,只需调用 \inlcpp{erase()}:
+
+\begin{cpp}
+std::flat_set<std::string> coll;
+...
+coll.erase(val);      // 删除所有传入值对应的元素
+\end{cpp}
+
+这个版本的 \inlcpp{erase()} 返回被删除元素的数量。在扁平集合上调用时,\inlcpp{erase()} 的返回值只能是 0 或 1。
+
+如果多重集合包含重复元素,而你只想删除这些重复元素中的第一个,则不能使用 \inlcpp{erase()}。相反,可以这样编写:
+
+\begin{cpp}
+std::flat_multiset<std::string> coll;
+...
+  // 删除传入值对应的第一个元素:
+auto pos = coll.find(value);
+if (pos != coll.end()) {
+   coll.erase(pos);
+}
+\end{cpp}
+
+独立函数 \inlcpp{erase_if()} 用于删除满足传入谓词的元素。它返回被删除元素的数量。例如:
+
+\begin{cpp}
+std::flat_set<int> values{42, 0, 8, 15, 47, 11};
+...
+  // 删除所有偶数元素:
+auto even = [] (auto val) { return val % 2 == 0; };
+std::erase_if(values, even);
+\end{cpp}
+
+由于参数依赖查找(ADL),通常可以省略 \inlcpp{erase_if} 前的 \inlcpp{std::} 限定。
+
+删除元素时,小心不要锯掉自己正坐着的那根树枝。很大风险是删除迭代器所指向的元素。例如:
+
+\begin{cpp}
+std::flat_set<std::string> coll;
+...
+for (auto pos = coll.begin(); pos != coll.end(); ++pos) {
+   if (*pos == value) {
+     coll.erase(pos);                             // 运行时错误 !!!
+   }
+}
+\end{cpp}
+
+对 pos 所指的元素调用 \inlcpp{erase()},会使 pos 作为 coll 的迭代器失效。因此,如果在删除元素后未经任何重新初始化就使用 pos,后果无法预料。实际上,调用 \inlcpp{++pos} 会导致未定义行为。
+
+因此,\inlcpp{erase()} 总是返回下一个元素的位置:
+
+\begin{cpp}
+std::flat_set<std::string> coll;
+...
+for (auto pos = coll.begin(); pos != coll.end(); ) {
+   if (*pos == value) {
+     pos = coll.erase(pos);
+   }
+   else {
+     ++pos;
+   }
+}
+\end{cpp}
+
+\mySamllsection{赋值}
+
+如表 21.7 所列,扁平集合和多重集合只提供所有关联容器都具备的基本赋值操作。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{c = c2} & 把 c2 的所有元素赋给 c \\
+\code{c = rv} & 把右值 rv 的所有元素移动赋值给 c \\
+\code{c = initlist} & 把初始化列表 initlist 的所有元素赋给 c \\
+\code{c1.swap(c2)} & 交换 c1 与 c2 的数据 \\
+\code{swap(c1, c2)} & 交换 c1 与 c2 的数据 \\
+\bottomrule
+\end{longtable}
+
+表 21.7. 扁平集合和多重集合的赋值操作
+
+对于这些操作,两个容器必须具有相同类型。特别是,比较准则的类型必须相同,尽管比较准则本身可以不同。
+
+\mySamllsection{\inlcpp{extract()} 与 \inlcpp{replace()}}
+
+扁平容器提供对底层容器的访问。你可以(临时)移出它们,再替换或移回。表 21.8 列出了扁平容器的这些操作。
+
+借助 \inlcpp{extract()} 可以移出底层容器。为避免误用该成员函数,容器必须是右值(临时对象或用 \inlcpp{std::move()} 标记)。下面是使用 \inlcpp{extract()} 的示例:
+
+\begin{cpp}
+std::flat_set<std::string> coll;
+...
+auto&& vals = std::move(coll).extract();
+\end{cpp}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{c.extract()} & 移出底层容器(只能对右值调用) \\
+\code{c.replace(vals)} & 用传入的已排序容器替换底层容器 \\
+\bottomrule
+\end{longtable}
+
+表 21.8. 替换扁平集合和多重集合的底层容器
+
+由于所有值都被移走,在赋入新容器或把这些容器移回之前,不应再使用 coll。
+
+借助 \inlcpp{replace()} 可以设置底层容器。你必须把用于保存值的容器作为参数传入。同样,该函数要求右值,因此必须调用类似下面的代码:
+
+\begin{cpp}
+std::flat_set<std::string> coll;
+...
+std::vector<std::string> data;
+...
+coll.replace(std::move(data));
+\end{cpp}
+
+注意,\inlcpp{replace()} 要求传入正确有序、且(对于扁平集合)值唯一的容器。
+
+\inlcpp{extract()} 与 \inlcpp{replace()} 的一个应用,是为底层 vector 中的元素预留特定大小的内存。

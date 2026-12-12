@@ -1,0 +1,168 @@
+% 原文标题: 21.4 Differences between Flat and Associative Containers
+
+我们已经看到,扁平容器与传统关联容器之间存在差异。这些差异或多或少都是元素保存在连续内存中这一事实的直接结果。
+
+\mySubsubsection{21.4.1}{不稳定的地址与迭代器}
+
+为在底层容器中保持元素有序,插入和删除元素时可能必须把排在后面(值大于等于它)的元素移动(甚至拷贝)到新位置。插入甚至可能触发内存重分配,从而移动(或拷贝)所有元素。因此,插入和删除会使指针、引用和迭代器失效。就连 \inlcpp{begin()} 和 \inlcpp{end()} 也不稳定。
+
+考虑下面的程序:
+
+\filename{flat/flatmaprealloc.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <memory>
+#include <flat_map>
+
+void printCapaAndAddrOf(const auto& fm, const std::string& key)
+{
+  std::print("{}\n", fm);
+  std::print("      size: {}, capa: {}\n", fm.size(), fm.keys().capacity());
+
+    auto&& posBeg = fm.begin();                      // 打印第一个元素的地址(若存在)
+    if (posBeg != fm.end()) {
+          std::print("      begin: {:15}", *posBeg);
+          const void* addr = &(posBeg->first);
+          std::print("at: {}\n", addr);
+      }
+
+      auto&& posFirst = fm.find(key);         // 打印传入键对应元素的地址(若存在)
+      if (posFirst != fm.end()) {
+        std::print("      {:5}: {:15}", key, *posFirst);
+        const void* addr = &(posFirst->first);
+        std::print("at: {}\n", addr);
+      }
+      std::print("\n");
+  }
+
+int main()
+{
+  std::flat_map<std::string, double> fm;
+  auto beg0 = fm.begin();
+  printCapaAndAddrOf(fm, "");
+
+    const std::string firstKey = "elem0";          // 插入一个稍后查找的元素
+    fm.emplace(firstKey, 1);
+    auto beg1 = fm.begin();
+    printCapaAndAddrOf(fm, firstKey);
+
+    fm.emplace("zzlast", 2);                       // 插入一个新的末元素
+    auto beg2 = fm.begin();
+    printCapaAndAddrOf(fm, firstKey);
+
+    fm.emplace("aafirst", 3);                      // 插入一个新的首元素
+    auto beg3 = fm.begin();
+    printCapaAndAddrOf(fm, firstKey);
+
+    fm.emplace("ccsecond", 4);                     // 插入一个新的第二个元素
+    auto beg4 = fm.begin();
+    printCapaAndAddrOf(fm, firstKey);
+
+    std::println("beg0 == beg1: {}", beg0 == beg1);
+    std::println("beg1 == beg2: {}", beg1 == beg2);
+    std::println("beg2 == beg3: {}", beg2 == beg3);
+    std::println("beg3 == beg4: {}", beg3 == beg4);
+}
+\end{cpp}
+
+在这个程序中,我们在四次插入之前和之后,打印第一个元素(\inlcpp{*begin()})以及键为 \inlcpp{"elem0"} 的已插入元素的容量和内部地址。
+
+输出会有所不同,因为元素可能位于不同的内存位置,底层 vector 也可能采用不同的容量策略。一种可能的输出如下:
+
+\begin{shell}
+{}
+       size: 0, capa: 0
+
+{"elem0": 1}
+      size: 1, capa: 1
+      begin: ("elem0", 1)         at: 0xa000005b0
+      elem0: ("elem0", 1)         at: 0xa000005b0
+
+{"elem0": 1, "zzlast": 2}
+      size: 2, capa: 2
+      begin: ("elem0", 1)         at: 0xa000266a0
+      elem0: ("elem0", 1)         at: 0xa000266a0
+
+{"aafirst": 3, "elem0": 1, "zzlast": 2}
+      size: 3, capa: 4
+      begin: ("aafirst", 3) at: 0xa000266f0
+      elem0: ("elem0", 1)   at: 0xa00026710
+
+{"aafirst": 3, "ccsecond": 4, "elem0": 1, "zzlast": 2}
+      size: 4, capa: 4
+      begin: ("aafirst", 3) at: 0xa000266f0
+      elem0: ("elem0", 1)   at: 0xa00026730
+
+beg0 == beg1: true
+beg1 == beg2: true
+beg2 == beg3: true
+beg3 == beg4: true
+\end{shell}
+
+可以看到,键为 \inlcpp{"elem0"} 的元素地址改变了三次:
+
+\begin{itemize}
+\item
+两次是由于重分配,
+\item
+一次是因为一个新元素被放到了它前面。
+\end{itemize}
+
+我们还可以看到,只有不改变容量的插入才会保持 \inlcpp{begin()} 稳定。前三次插入都改变了 \inlcpp{begin()}。
+
+注意,在其他平台上行为可能看起来不同:
+
+\begin{itemize}
+\item
+容纳三个元素的容量可能变为 3,因为重分配只增长 50\%(Windows 平台)。
+
+\item
+有些平台即使容量发生变化,也总是返回相同的 \inlcpp{begin()},因此本程序对所有比较都输出 true(g++)。
+\end{itemize}
+
+\mySubsubsection{21.4.2}{全部差异汇总}
+
+下面列出传统关联容器与扁平容器之间的所有差异:
+
+扁平容器的优点:
+
+\begin{itemize}
+\item
+查找元素更快
+\item
+迭代快得多
+\item
+随机访问迭代器
+\item
+内存占用更少(每个元素省去 3 个指针)
+\item
+缓存性能更好
+\end{itemize}
+
+扁平容器的缺点:
+
+\begin{itemize}
+\item
+插入和删除更慢(元素可能必须移动)
+\item
+元素没有稳定地址
+\item
+插入和删除会使迭代器、指针和引用失效
+\item
+异常保证更弱(插入和删除可能抛出)
+\item
+没有(直接的)分配器支持
+\item
+不直接支持 \inlcpp{reserve()} 和 \inlcpp{capacity()}
+\end{itemize}
+
+注意,内部类型成员也可能略有不同:
+
+\begin{itemize}
+\item
+扁平容器使用引用对(pairs of references),而不是对 pair 的引用
+\item
+扁平映射的 \inlcpp{value_type} 中,键不是 const
+\end{itemize}

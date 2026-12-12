@@ -1,0 +1,118 @@
+% 原文标题: 23.3 std::move_only_function()
+
+自 C++11 起,C++ 就有了多态函数包装器类型 \inlcpp{std::function},它允许程序员定义可以引用不同类型函数的对象,只要这些函数满足所需的签名:
+
+\filename{lib/function.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <functional>
+
+int cube(int i) {
+  return i * i * i;
+}
+
+void call(std::function<int(int)> f) {
+  if (f) {
+    std::cout << f(7) << '\n';
+  }
+}
+
+int main()
+{
+  std::function<int(int)> func;
+  call(func);
+
+  func = cube;                                 // 引用普通函数
+  call(func);
+
+  func = std::negate<int>{};                   // 引用函数对象
+  call(func);
+
+  func = [] (int i) { return i * i; };         // 引用 lambda
+  call(func);
+}
+\end{cpp}
+
+该类型例如可用于实现递归 lambda。
+
+C++23 引入了 \inlcpp{std::function<>} 的一个变体,称为 \inlcpp{std::move_only_function<>},它不要求拷贝语义。这样一来,即使是无法拷贝的函数对象,也可以使用泛型代码。
+
+考虑下面的示例:
+
+\filename{lib/moveonlyfunction.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <functional>
+
+int cube(int i) {
+  return i * i * i;
+}
+
+void callMO(std::move_only_function<int(int)> f) {
+  if (f) {
+    std::cout << f(7) << '\n';
+  }
+}
+
+int main()
+{
+  std::move_only_function<int(int)> mofunc;
+
+   mofunc = cube;                            // 引用普通函数
+   callMO(std::move(mofunc));
+   callMO(cube);
+
+   mofunc = std::negate<int>{};              // 引用函数对象
+   callMO(std::move(mofunc));
+   callMO(std::negate<int>{});
+
+   auto square = [] (int i) { return i * i; };
+   mofunc = square;                      // 引用 lambda
+   callMO(std::move(mofunc));
+   callMO(square);
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+343
+343
+-7
+-7
+49
+49
+\end{shell}
+
+由于 mofunc 声明为 \inlcpp{std::move_only_function<>},把它传给 \inlcpp{callMO()} 会是错误:
+
+\begin{cpp}
+callMO(mofunc);                        // 错误:无法拷贝仅移动函数
+\end{cpp}
+
+可以把 \inlcpp{std::function<>} 用作 \inlcpp{std::move_only_function<>},但反过来不行:
+
+\begin{cpp}
+std::function<int(int)> func;
+std::move_only_function<int(int)> mofunc;
+
+mofunc = func;                               // 正确(若 func 有目标)
+func = mofunc;                               // 错误:std::function<> 需要拷贝支持
+
+mofunc = std::move(func);                    // 正确(func 有目标)
+func = std::move(mofunc);                    // 错误:std::function<> 需要拷贝支持
+\end{cpp}
+
+不过,如果把一个未引用目标函数的 \inlcpp{std::function<int(int)>} 赋给 \inlcpp{std::move_only_function<int(int)>},那么该仅移动函数会被设置,但使用它会抛出 \inlcpp{std::bad_function_call} 异常:
+
+\begin{cpp}
+std::function<int(int)> func;
+std::move_only_function<int(int)> mofunc;
+
+mofunc = func;                               // 注意:这里 func 没有目标
+if (mofunc) {
+  std::cout << mofunc(7) << '\n';            // 糟糕:std::bad_function_call 异常
+}
+\end{cpp}

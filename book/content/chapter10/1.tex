@@ -1,0 +1,152 @@
+% 原文标题: 10.1 Basic Example of Monadic Operations
+
+假设你有下面三个函数:把一行读入字符串、把字符串转换为整数、以及对该整数求平方:
+
+\begin{cpp}
+// read next line (might have no data):
+std::optional<std::string> readLine(std::istream& is);
+
+// convert string to int (might not be a valid int):
+std::optional<int> asInt(const std::string& s);
+
+// square an int value:
+long square(int val);
+\end{cpp}
+
+读取一行、把字符串转换为整数都可能失败。因此这两个函数返回一个 optional 对象:要么持有值,要么为“无值”。
+
+借助单子操作,可以在一条语句中轻松地链式调用这些函数:
+
+\begin{cpp}
+std::optional<long> o = readLine().and_then(asInt).transform(square);
+\end{cpp}
+
+对于类型为 \inlcpp{std::optional<>} 的对象,这段代码在考虑到对象可能无值的前提下,执行了如下调用序列:
+
+\begin{itemize}
+\item
+\inlcpp{readLine()} 首先尝试读取并返回下一行字符串。这可能失败(例如,没有更多行可读,或该行不符合预期)。通过返回一个 \inlcpp{std::optional<>} 对象,我们既可以返回成功读取的字符串,也可以表示“没有字符串”。
+
+\item
+optional 返回值随后被传给 \inlcpp{and_then()}。只有当 \inlcpp{readLine()} 的 optional 返回值持有字符串值时,\inlcpp{and_then()} 才会调用传入的可调用对象 \inlcpp{asInt()}。这意味着该调用的含义是:“如果有值,就对它调用 \inlcpp{asInt()}”。
+
+再次强调,\inlcpp{asInt()} 也可能失败,因此它自身返回一个 optional int,而这正是 \inlcpp{and_then()} 成员函数的返回值。如果 \inlcpp{readLine()} 已经返回“无字符串值”,那么对 \inlcpp{and_then()} 的调用会把它转换为“无整数值”,而不会调用 \inlcpp{asInt()}。
+
+因此表达式 \inlcpp{readLine().and_then(asInt())} 产生一个 optional int,只有在读取行和转换为整数都成功时才持有值。
+
+\item
+该 optional 返回值随后被传给 \inlcpp{transform()}。与 \inlcpp{and_then()} 类似,成员函数 \inlcpp{transform()} 也只有在 optional 对象持有值时,才会调用传入的可调用对象 \inlcpp{square()}。
+
+不过,\inlcpp{transform()} 不考虑传入的可调用对象可能失败。因此该可调用对象直接完成其转换,可能返回不同类型;本例中 \inlcpp{square()} 返回一个 \inlcpp{long}。其效果等同于一次成功的 \inlcpp{and_then()} 调用:
+
+\begin{itemize}
+\item
+对于有值的情况,转换被完成。
+
+\item
+如果对无值对象调用 \inlcpp{transform()},表达式仍然无值,但类型是转换后类型的 optional 值。
+\end{itemize}
+
+于是整个 \inlcpp{transform()} 表达式把一个 \inlcpp{std::optional<int>} 对象转换为 \inlcpp{std::optional<long>} 对象。
+\end{itemize}
+
+最终,整个表达式
+
+\begin{cpp}
+readLine().and_then(asInt).transform(square);
+\end{cpp}
+
+产生一个 \inlcpp{std::optional<long>},当且仅当一行被成功读取、转换为整数并求出平方后,它才持有值。
+
+\inlcpp{and_then()} 与 \inlcpp{transform()} 接受任意可调用对象,因此你也可以传入(泛型)lambda。此外,由于 C++17 引入的类模板参数推导,你可以省略 optional 值 \inlcpp{o} 的值类型,甚至直接使用 \inlcpp{auto}。
+
+下面是一个完整程序,其中 \inlcpp{square()} 以 lambda 实现:
+
+\filename{lib/monadicopt.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <string>
+#include <sstream>
+#include <optional>
+
+// return non-empty string read from a stream or "no value"
+std::optional<std::string> readLine(std::istream& is)
+{
+  std::cout << "readLine()";
+  std::string row;
+  if (std::getline(is, row) && !row.empty()) {
+    std::cout << " => \"" << row << "\"\n";
+    return row;
+  }
+  std::cout << " => <noline>\n";
+  return std::nullopt;   // no non-empty line read
+}
+
+// return string converted into int or "no value"
+std::optional<int> asInt(const std::string& s)
+{
+  try {
+    return std::stoi(s);
+  }
+  catch (...) {
+    return {};
+  }
+}
+
+void process(std::istream& strm)
+{
+  auto square = [] (int val) { return 1L * val * val; };
+
+  while (strm) {
+    // read next line, convert to int and square as long:
+    std::optional opt = readLine(strm).and_then(asInt).transform(square);
+    if (opt) {
+      std::cout << *opt << "\n\n";
+    }
+    else {
+      std::cout << "<novalue>\n\n";
+    }
+  }
+}
+
+int main()
+{
+  // simulate input stream:
+  static std::stringstream sStrm{"42\ndata\n"};
+
+  process(sStrm);
+}
+\end{cpp}
+
+程序的输出如下:
+
+\begin{shell}
+readLine() => "42"
+1764
+
+readLine() => "data"
+<novalue>
+
+readLine() => <noline>
+<novalue>
+\end{shell}
+
+注意,这个程序里的 \inlcpp{square()} lambda 并不安全:整数的平方可能装不进一个 \inlcpp{long}(因为 \inlcpp{int} 与 \inlcpp{long} 可能具有相同大小)。为使 \inlcpp{square()} 更健壮,我们可以检查溢出,一旦溢出就返回“无值”。该 lambda 可以写成下面这样:
+
+\begin{cpp}
+auto square = [] (int val) -> unsigned {
+  if (std::in_range<unsigned>(1LL * val * val)) {
+    return static_cast<unsigned>(val * val);
+  }
+  return std::nullopt; // overflow
+};
+\end{cpp}
+
+在这种情况下,由于 \inlcpp{square()} 可能失败,我们必须用 \inlcpp{and_then()} 而不是 \inlcpp{transform()} 来调用它:
+
+\begin{cpp}
+std::optional opt = readLine(strm).and_then(asInt).and_then(square);
+\end{cpp}
+
+整个单子表达式随后产生一个 \inlcpp{std::optional<unsigned>},只有在一行被成功读取、转换为整数、并在不溢出的情况下平方为 \inlcpp{unsigned} 后,它才持有值。

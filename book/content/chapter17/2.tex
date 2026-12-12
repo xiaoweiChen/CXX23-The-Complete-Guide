@@ -1,0 +1,90 @@
+% 原文标题: 17.2 Unlimited std::generator<> Coroutines
+
+协程不一定会结束。它们可以永远运行。这意味着生成型协程可以产生无限的值序列。
+
+作为示例,可以把 \inlcpp{fibonacci()} 协程改为生成无限的斐波那契数序列:
+
+\filename{coro/fibo2.hpp}
+
+\begin{cpp}
+#include <utility>
+#include <generator>
+
+std::generator<long> fibonacci()
+{
+  // 前两个数为 1:
+  long a = 1;
+  long b = 1;
+  co_yield a;               // 以第一个数挂起
+  co_yield b;               // 以第二个数挂起
+
+  // 对前两数之和无限循环:
+  while (true) {
+    auto sum = a + b;
+    co_yield sum;     // 以前两数之和挂起
+    a = std::exchange(b, sum);
+  }
+}
+\end{cpp}
+
+使用该协程时,遍历所有值的循环永远不会结束。例如:
+
+\begin{cpp}
+std::println("Fibonacci: {:n} ...", fibonacci());
+\end{cpp}
+
+会得到无限输出,开头如下:
+
+\begin{shell}
+Fibonacci: 1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610 ...
+\end{shell}
+
+迟早会由于溢出而打印出负数。
+
+可以控制或限制所处理的值数量。由于生成器接口是一个范围接口(实际上它甚至是一个视图),可以直接使用视图的管道语法应用一个 take 视图:
+
+\filename{coro/fibo2main.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <ranges>
+#include "fibo2.hpp"
+
+int main()
+{
+  // 遍历 fibonacci() 协程的前 20 个值:
+  for (auto val : fibonacci() | std::views::take(20)) {
+     std::cout << val << ' ';
+  }
+  std::cout << '\n';
+}
+\end{cpp}
+
+这里,生成器协程充当管道的源视图,定义要处理哪些元素:
+
+\begin{cpp}
+... fibonacci() | std::views::take(20) ...
+\end{cpp}
+
+输出同样如下:
+
+\begin{shell}
+1 1 2 3 5 8 13 21 34 55 89 144 233 377 610 987 1597 2584 4181 6765
+\end{shell}
+
+同样,也可以跳过前 20 个元素,再打印接下来的 5 个:
+
+\begin{cpp}
+std::println("next five: {:n} ...", fibonacci() | std::views::drop(20)
+                                                         | std::views::take(5));
+\end{cpp}
+
+这会打印:
+
+\begin{shell}
+next five: [10946, 17711, 28657, 46368, 75025]
+\end{shell}
+
+注意,跳过前 20 个值意味着在处理下一个值之前,协程已被恢复并挂起二十次。因此,这种使用 drop 视图的方式开销相当大。
+
+从这些示例可以看出,协程不必结束。每当它被挂起时,都可以决定不再恢复它。销毁生成器对象会释放保存协程状态的内存(生成器对象可以移动,但不能复制)。

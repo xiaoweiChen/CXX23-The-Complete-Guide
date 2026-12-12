@@ -1,0 +1,57 @@
+% 原文标题: 18.2 Passing a std::generator<> Object as Argument
+
+\inlcpp{std::generator<>} 协程接口是一个视图。不过,它是一个特殊的视图:
+
+\begin{itemize}
+\item
+它只是一个输入范围。这意味着它不能被使用两次。
+
+\item
+不能复制它;只能移动它。
+
+\item
+它是那些在 \inlcpp{const} 状态下不能使用的视图之一。
+\end{itemize}
+
+后者是因为调用 \inlcpp{begin()}(即使作为只读迭代的一部分)会修改生成器的内部状态,而在生成器为 \inlcpp{const} 时不能再调用 \inlcpp{begin()}。事实上,缓存视图在 \inlcpp{const} 状态下是不可用的。
+
+考虑下面的示例:
+
+\filename{coro/genconst.cpp}
+
+\begin{cpp}
+#include <generator>
+
+void processConst(const auto& rg)
+{
+  for (const auto& elem : rg) { // 对协程会出错
+    ...
+  }
+}
+
+void processNonConst(auto&& rg)
+{
+  for (const auto& elem : rg) {        // 正确
+    ...
+  }
+}
+
+std::generator<int> gen0815()
+{
+  co_yield 0;
+  co_yield 8;
+  co_yield 15;
+}
+
+int main()
+{
+  processConst(gen0815());              // 出错:在 const 生成器上迭代
+  processNonConst(gen0815());           // 正确
+}
+\end{cpp}
+
+用 \inlcpp{gen0815()} 返回的生成器调用 \inlcpp{processConst()} 无法编译。失败发生在范围 for 循环调用 \inlcpp{begin()} 时,因为生成器是以 const 引用传递的。
+
+把生成器作为非 const 的万能引用传递可以正常工作,因为 \inlcpp{processNonConst()} 的参数 \inlcpp{rg} 不会把生成器变成 const。重要的是,右值要用 \inlcpp{&&} 声明,因为非 const 左值引用(用 \inlcpp{&} 声明)不能绑定到临时对象或被移动的对象(右值)。
+
+注意,\inlcpp{std::generator<>} 并不是唯一在 const 状态下不能使用的视图。const 缓存视图以及像流视图这样的纯输入视图也不能被 \inlcpp{processConst()} 使用,因此适用类似的建议。

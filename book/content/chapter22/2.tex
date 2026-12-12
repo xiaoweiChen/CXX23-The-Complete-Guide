@@ -1,0 +1,75 @@
+% 原文标题: 22.2 New Preprocessor Directives
+
+本节记录 C++23 引入的新预处理器指令。
+
+\mySubsubsection{22.2.1}{预处理器指令 \code{\#elifdef} 与 \code{\#elifndef}}
+
+C++23 引入了两个新的预处理器指令:\code{\#elifdef} 和 \code{\#elifndef}。
+
+这些指令简化了预处理器指令的使用。与其写成下面这样:
+
+\begin{cpp}
+#ifdef     __cpp_lib_expected
+     ...
+#else
+# ifdef __cpp_lib_optional
+     ...
+# else
+     ...
+# endif
+#endif
+\end{cpp}
+
+现在可以这样实现:
+
+\begin{cpp}
+#ifdef    __cpp_lib_expected
+     ...
+#elifdef __cpp_lib_optional                 // 自 C++23 起正确
+     ...
+#else
+     ...
+#endif
+\end{cpp}
+
+这也消除了一处小小的不一致,因为 \code{\#elif} 早在 C++98 起就已支持:
+
+\begin{cpp}
+#if      __cpp_lib_expected >= 202211L
+     ...
+#elif __cpp_lib_optional >= 202110L           // 自 C++98 起正确
+     ...
+#else
+     ...
+#endif
+\end{cpp}
+
+注意,这些指令已经被许多预处理器支持,也被加入了 C23(C 编程语言 2023 年版本)。
+
+\mySubsubsection{22.2.2}{预处理器指令 \code{\#warning}}
+
+C++23 引入了一种新的诊断消息:\code{\#warning}。
+
+与 \code{\#error}(自 C++98 起可用)一样,它会打印一条消息;但与 \code{\#error} 不同,它不会使程序成为病态(ill-formed),因此预处理会继续进行。
+
+使用 \code{\#warning} 指令的一个示例,是建议改用另一个头文件:
+
+\begin{cpp}
+#warning "Header file old.hpp is deprecated, use new.hpp instead."
+\end{cpp}
+
+消息中也可以使用其他预处理器记号,它们随后不会被展开。例如,下面的告警:
+
+\begin{cpp}
+#warning NULL and EOF cannot be used
+\end{cpp}
+
+会在编译期打印出:
+
+\begin{shell}
+NULL and EOF cannot be used
+\end{shell}
+
+建议把该指令的参数写成单个字符串常量,以避免撇号等带来的问题。
+
+注意,该指令已被部分预处理器支持,也被提议纳入 C23(C 编程语言 2023 年版本)。

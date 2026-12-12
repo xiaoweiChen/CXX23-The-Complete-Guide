@@ -1,0 +1,31 @@
+% 原文标题: 23.4 New Type Traits
+
+C++23 引入了新的类型特征(泛型类型函数)。
+
+\mySubsubsection{23.4.1}{is\_scoped\_enum\_v<>}
+
+\inlcpp{std::is_scoped_enum_v<T>}
+
+\begin{itemize}
+\item
+给出 T 是否为作用域枚举(enum class)类型。
+
+\item
+例如:
+\begin{cpp}
+// 传统 enum(来自 C):
+enum Color { red, yellow, blue };
+
+// 作用域 enum(自 C++11 起):
+enum class ColT { red, yellow, blue };
+
+std::println("{}", std::is_enum_v<Color>);                               // true
+std::println("{}", std::is_enum_v<ColT>);                                // true
+std::println("{}", std::is_enum_v<int>);                                 // false
+
+
+std::println("{}", std::is_scoped_enum_v<Color>);                        // false
+std::println("{}", std::is_scoped_enum_v<ColT>);                         // true
+std::println("{}", std::is_scoped_enum_v<int>);                          // false
+\end{cpp}
+\end{itemize}

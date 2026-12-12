@@ -1,0 +1,92 @@
+% 原文标题: 16.1 Algorithms starts_with() and ends_with()
+
+C++23 新增了用于检查范围开头或结尾是否与某个子序列匹配的算法:
+
+\begin{itemize}
+\item
+\inlcpp{std::ranges::starts_with()} 检查范围是否以特定子范围开头。
+
+\item
+\inlcpp{std::ranges::ends_with()} 检查范围是否以特定子范围结尾。
+\end{itemize}
+
+这些算法定义在头文件 \code{<algorithm>} 中。注意,它们并不直接提供在命名空间 \inlcpp{std} 中。
+
+考虑下面的示例:
+
+\filename{algo/endswith.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <list>
+#include <algorithm>
+
+int main()
+{
+  std::vector<int> coll{0, 8, 15, 47, 11, 8, 0};
+  std::list<long> sub{0, 8};
+
+  std::println("{} starts with {}: {}", coll, sub,
+                                       std::ranges::starts_with(coll, sub));
+
+  std::println("{} ends with              {}: {}", coll, sub,
+                                                std::ranges::ends_with(coll, sub));
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+[0, 8, 15, 47, 11, 8, 0] starts with [0, 8]: true
+[0, 8, 15, 47, 11, 8, 0] ends with   [0, 8]: false
+\end{shell}
+
+除了把范围作为整体传入,也可以为两个范围分别传入迭代器和哨兵。例如:
+
+\begin{cpp}
+std::ranges::ends_with(coll.begin(), coll.end(),
+                        sub.begin(), sub.end());
+\end{cpp}
+
+通过传入比较谓词,还可以检查范围是否以小于或大于某个特定子范围的子序列开头或结尾。考虑下面的示例(使用新的 repeat 视图):
+
+\filename{algo/startsbelow.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <ranges>
+#include <algorithm>
+#include <functional>
+
+int main()
+{
+  std::vector<int> coll{8, 15, 7, 11, 8, 0};
+
+  // 检查前三个元素是否都小于 10:
+  auto sub1 = std::views::repeat(10, 3); // 10, 10, 10
+  std::println("{} starts below {}: {}",
+               coll, sub1,
+               std::ranges::starts_with(coll, sub1,
+                                         std::ranges::less{}));
+
+  // 检查前三个元素是否都小于 20:
+  auto sub2 = std::views::repeat(20, 3);                  // 20, 20, 20
+  std::println("{} starts below {}: {}",
+               coll, sub2,
+               std::ranges::ends_with(coll, sub2,
+                                      std::ranges::less{}));
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+[8, 15, 7, 11, 8, 0] starts below [10, 10, 10]: false
+[8, 15, 7, 11, 8, 0] starts below [20, 20, 20]: true
+\end{shell}
+
+除 \inlcpp{std::ranges::less{}} 外,也可以传入 \inlcpp{std::less<>{}}。
+
+注意,字符串自 C++20 起已经有对应的成员函数。不过,这些函数不支持传入不同的比较谓词。因此,对字符串使用这些算法也可能是有意义的。

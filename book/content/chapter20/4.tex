@@ -1,0 +1,69 @@
+% 原文标题: 20.4 Using Span Streams for Reading and Writing
+
+通过声明 \inlcpp{std::spanstream},既可以从字符缓冲区格式化读取,也可以向其格式化写入。考虑下面的示例:
+
+\filename{lib/spanstream.cpp}
+
+\begin{cpp}
+#include <print>
+#include <spanstream>
+
+int main()
+{
+  char buf[20]{};               // braces to initialize buf with null terminators
+
+  // span stream for reading and writing from/to buf (except last null terminator):
+  std::spanstream spStrm{{buf, sizeof(buf)-1}};
+
+  // write values as long as possible:
+  std::print("write:");
+  for (int i = 0; spStrm; ++i) {
+    auto val = i * 7.7;
+    std::print(" {}", val);
+    spStrm << val << ' ';
+  }
+  std::println("\nbuf:   {}", buf);
+
+  spStrm.clear();             // clear fail bit
+
+  // read values as long as possible:
+  std::print("read: ");
+  while (spStrm) {
+    double d;
+    spStrm >> d;
+    if (spStrm) {
+      std::print(" {:.1f}", d);
+    }
+  }
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+write: 0 7.7 15.4 23.1 30.8
+buf:   0 7.7 15.4 23.1 30.
+read: 0.0 7.7 15.4 23.1 30.0
+\end{shell}
+
+我们先向缓冲区 \inlcpp{buf} 写入若干 7.7 的倍数,再把这些值读回并打印。可以看到,有几点必须注意:
+
+\begin{itemize}
+\item
+为确保写出的缓冲区能安全用作有效的 C 字符串,始终要在其末尾保留一个空终止符。为此,我们用空花括号初始化缓冲区,并在传给 span 流时去掉最后一个字符:
+\begin{cpp}
+char buf[20]{};          // braces to initialize buf with null terminators
+...
+std::spanstream spStrm{{buf, sizeof(buf)-1}};                      // skip using the last null terminator
+\end{cpp}
+
+\item
+缓冲区填满时,会为 span 流设置 failbit。要再次使用该 span 流,必须 \inlcpp{clear()} 清除 failbit:
+\begin{cpp}
+spStrm.clear();          // clear fail bit
+\end{cpp}
+注意,我们不必寻回流开头,因为 I/O 流中的读位置和写位置是不同的对象。
+
+\item
+向 span 流写数据时,在引用的字符缓冲区末尾,数据可能只被写出一部分。可以看到,对于最后一个值 30.8,缓冲区只写出了 "30.",因此之后我们读到的是另一个值。
+\end{itemize}

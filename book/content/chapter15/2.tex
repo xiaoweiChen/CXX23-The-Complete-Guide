@@ -1,0 +1,115 @@
+% 原文标题: 15.2 Container Functions to Deal with Ranges as a Whole
+
+与容器初始化类似,C++23 通过提供新的成员函数,简化了插入和赋值另一范围元素的操作。
+
+例如,不再需要调用:
+
+\begin{cpp}
+auto vPrimes = std::views::iota(1, 100)                          // 1 到 99 的值
+               | std::views::filter(isPrime)                // 仅素数
+               | std::views::take(10)                       // 至多 10 个
+               | std::views::common;                        // 协调 begin() 和 end()
+vec.insert(vec.end(), vPrimes.begin(), vPrimes.end());
+\end{cpp}
+
+只需调用:
+
+\begin{cpp}
+vec.append_range(std::views::iota(1, 100)                         // 1 到 99 的值
+                 | std::views::filter(isPrime)                 // 仅素数
+                 | std::views::take(10));                      // 至多 10 个
+\end{cpp}
+
+借助 \inlcpp{append_range()},可以直接传入视图,不再需要协调 \inlcpp{begin()} 和 \inlcpp{end()};此前之所以必须这样做,是因为基础容器要求传入的范围 begin 和 end 类型相同。
+
+\mySubsubsection{15.2.1}{用于整体处理范围的新容器成员函数}
+
+C++23 为标准容器新增了以下成员函数,用于整体处理范围:
+
+\begin{itemize}
+\item
+\inlcpp{void assign_range(RangeT&&)}
+\begin{itemize}
+\item
+用于 vector、list、deque、forward\_list 和字符串
+\end{itemize}
+
+\item
+\inlcpp{void append_range(RangeT&&)}
+\begin{itemize}
+\item
+用于 vector、deque、list 和字符串
+\end{itemize}
+
+\item
+\inlcpp{void prepend_range(RangeT&&)}
+\begin{itemize}
+\item
+用于 deque、list 和 forward\_list
+\end{itemize}
+
+\item
+\inlcpp{iterator insert_range(RangeT&&)}
+\begin{itemize}
+\item
+用于(无序/扁平)set、map、multiset 和 multimap
+\end{itemize}
+
+\item
+\inlcpp{iterator insert_range(pos, RangeT&&)}
+\begin{itemize}
+\item
+用于 vector、deque、list 和字符串
+\end{itemize}
+
+\item
+\inlcpp{iterator insert_after_range(pos, RangeT&&)}
+\begin{itemize}
+\item
+用于 forward\_list
+\end{itemize}
+
+\item
+\inlcpp{void push_range(RangeT&&)}
+\begin{itemize}
+\item
+用于 stack、queue 和 priority\_queue
+\end{itemize}
+
+\item
+\inlcpp{void replace_with_range(pos, endpos, RangeT&&)}
+\begin{itemize}
+\item
+用于字符串
+\end{itemize}
+\end{itemize}
+
+关于这些成员函数,请注意以下几点:
+
+\begin{itemize}
+\item
+调用 \inlcpp{assign_range(rg)} 或 \inlcpp{insert_range(pos, rg)} 时,被插入的范围不得与被修改的范围重叠。
+\begin{itemize}
+\item
+对于 \inlcpp{append_range()} 和 \inlcpp{prepend_range()},没有这一限制。
+\end{itemize}
+
+\item
+\inlcpp{append_range()} 和 \inlcpp{prepend_range()} 保持被插入元素的原有顺序。
+
+\item
+对于 vector,当赋值或插入的元素数量超出当前容量时,会重新分配底层内存。
+\begin{itemize}
+\item
+通常实现为只调用一次 \inlcpp{reserve()},但这并不保证;当被赋值/插入元素的范围不是“具有大小的范围”(即无法廉价地获取其大小)时,情况就不是如此。
+
+\item
+例如,从 \inlcpp{std::generator<>} 协程或另一个纯输入范围赋值或插入元素时,可能会多次重新分配内存。
+\end{itemize}
+
+\item
+在支持的地方,还可以传入额外的成员参数(如分配器)。
+
+\item
+\inlcpp{std::array<>} 不支持上述任何成员函数。
+\end{itemize}

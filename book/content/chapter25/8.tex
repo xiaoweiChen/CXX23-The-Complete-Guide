@@ -1,0 +1,21 @@
+
+
+\mySamllsection{正则类型，regular type}
+语义与内置值类型（如 \inlcpp{int}）相符的类型。依据 \url{https://stepanovpapers.com/DeSt98.pdf} 中的定义，正则类型提供以下基本操作：
+\begin{itemize}
+\item 默认构造（\inlcpp{T x;}）
+\item 拷贝（\inlcpp{T y = x;}），在 C++ 中还有移动
+\item 赋值（\inlcpp{x = y;}），在 C++ 中还有移动赋值
+\item 相等与不等（\inlcpp{x == y} 和 \inlcpp{x != y}）
+\item 排序比较（\inlcpp{x < y} 等）
+\end{itemize}
+这些操作遵循“通常的”朴素规则：
+\begin{itemize}
+\item 若一个对象是另一个对象的拷贝，则二者相等。
+\item 一个对象的拷贝，等同于用默认构造函数创建、再把源值赋给它所得到的对象。
+\item 对象具有值语义。若两个对象相等，修改其中一个后，二者不再相等。
+\end{itemize}
+若只是缺少比较运算符，则该类型称为半正则类型（semiregular）。
+
+\mySamllsection{右值，rvalue}
+一类不是 lvalue 的表达式的值类别。rvalue 可以是 prvalue（如没有名字的临时对象），也可以是 xvalue（例如用 \inlcpp{std::move()} 标记的左值）。在 C++11 之前被称为右值（rvalue）的东西，自 C++11 起称为纯右值（prvalue）。

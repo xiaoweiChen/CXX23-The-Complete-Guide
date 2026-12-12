@@ -1,0 +1,438 @@
+% 原文标题: 18.3 Memory Management of std::generator<> Coroutines
+
+在 C++ 这样的语言中运行的代码需要为局部变量分配内存。普通函数使用栈来完成这一点,而协程的生命周期模型并不适合这种方式,因为协程的状态比它的调用活得更久。
+
+初始化协程时,会预留运行整个协程所需的全部内存。这包括:
+
+\begin{itemize}
+\item
+保存传入参数所需的内存
+
+\item
+保存所有局部变量所需的内存
+
+\item
+能够知道协程实际挂在何处所需的内存
+\end{itemize}
+
+这些内存通常分配在堆上。编译器也可以改用栈内存;这只适用于简单的协程场景,而且只在部分平台上可行(例如 Clang 编译器经常执行这种优化)。
+
+你可能会疑惑协程如何知道自己需要多少内存,因为它可能调用其他函数或协程。不过这并不重要。当协程调用另一个函数时,该函数的状态使用常规栈;当调用其他协程时,它们会再次为自身分配堆内存。这意味着 C++ 协程框架只支持无栈协程:多个协程并不共享同一个栈,而是每个协程都有自己的栈。
+
+一般来说,协程有一套 API,允许程序员改变内存的处理方式(你必须在协程接口的 \inlcpp{promise_type} 中实现 \inlcpp{operator new} 与 \inlcpp{operator delete})。\inlcpp{std::generator<>} 把这套 API 映射为一种方式,允许程序员传入分配器或使用 PMR 技术。\footnote{PMR 是随 C++17 引入的,用于简化容器及其他 C++ 标准库类型分配内存的方式。PMR 的一般细节见我的书《C++17 - The Complete Guide》(见 \url{https://www.cppstd17.com})。} 接下来的小节演示这两种方式的用法。\footnote{感谢 Tomasz Kaminski 协助完成这些示例。}
+
+\mySubsubsection{18.3.1}{把 std::generator<> 与用户定义的分配器一起使用}
+
+假设你定义了一个分配器,用于简单地追踪内存何时被分配或释放(为简洁起见,该分配器只提供一组成员):
+
+\filename{coro/tracingalloc.hpp}
+
+\begin{cpp}
+#include <iostream>
+#include <cstddef>      // for size_t
+
+template<typename T>
+class TracingAllocator {
+ public:
+  typedef T value_type;           // necessary type definition
+
+  // constructors (nothing to do because the allocator has no state):
+  TracingAllocator() noexcept {
+  }
+  template<typename T2>
+  TracingAllocator (const TracingAllocator<T2>&) noexcept {
+  }
+
+  // allocate but don't initialize num elements of type T:
+  T* allocate (std::size_t num) {
+    std::cout << "\nALLOCATE " << num*sizeof(T) << " bytes\n";
+      // allocate memory with global new
+      return static_cast<T*>(::operator new(num*sizeof(T)));
+  }
+
+  // deallocate storage p of deleted elements:
+  void deallocate (T* p, std::size_t num) {
+    std::cout << "\nDEALLOCATE " << num*sizeof(T) << " bytes\n";
+      // deallocate memory with global delete
+      ::operator delete(p);
+  }
+
+  template<typename T2>
+  bool operator== (const TracingAllocator<T2>&) noexcept {
+    return true; // all allocators of this type are interchangeable
+  }
+};
+\end{cpp}
+
+\inlcpp{std::generator<>} 可以在最前面添加两个参数来使用这个分配器:
+
+\begin{itemize}
+\item
+类型为 \inlcpp{std::allocator_arg_t} 的标签参数
+
+\item
+所请求类型的分配器参数
+\end{itemize}
+
+下面是一个使用该追踪分配器的协程:
+
+\filename{coro/genalloc.hpp}
+
+\begin{cpp}
+#include <utility>
+#include <generator>
+#include "tracingalloc.hpp"
+
+// coroutine using passed tracing allocator to hold its state:
+std::generator<long> fibonacci(std::allocator_arg_t, TracingAllocator<long>,
+                                int num)
+{
+  // first two numbers are 1:
+  long a = 1;
+  long b = 1;
+  co_yield a;              // SUSPEND with first number
+  co_yield b;             // SUSPEND with second number
+  // loop over sums of previous two numbers:
+  for (int i = 0; i < num-2; ++i) {
+    auto sum = a + b;
+    co_yield sum;   // SUSPEND with third to num-th number
+    a = std::exchange(b, sum);
+  }
+}
+\end{cpp}
+
+我们声明分配器所需的参数,而不使用具体对象;仅有类型就足够了:
+
+\begin{cpp}
+std::generator<long> fibonacci(std::allocator_arg_t, TracingAllocator<long>,
+                                int num)
+{
+  ...
+}
+\end{cpp}
+
+下面的程序演示如何使用这个协程:
+
+\filename{coro/genalloc.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include "genalloc.hpp"
+
+int main()
+{
+  // call coroutine using a tracing allocator:
+  TracingAllocator<long> alloc{};
+  auto gen = fibonacci(std::allocator_arg, alloc, 10);
+  for (auto val : gen) {
+    std::cout << val << ' ';
+  }
+  std::cout << '\n';
+}
+\end{cpp}
+
+这里,在调用协程时我们传入额外所需的分配器参数:
+
+\begin{itemize}
+\item
+标签参数对应实参 \inlcpp{std::allocator_arg}
+
+\item
+所请求类型的分配器
+\end{itemize}
+
+\mySubsubsection{18.3.2}{使用 std::pmr::generator<>}
+
+借助 PMR 支持,可以很简单地改变 \inlcpp{std::generator<>} 为其内部状态分配堆内存的方式。你需要一个内存资源,即一个可用于分配和释放内存的对象。
+
+要使用它们,只需:
+
+\begin{itemize}
+\item
+使用类型 \inlcpp{std::pmr::generator<>}
+
+\item
+用两个位于最前面的内存资源参数声明协程
+
+\item
+传入内存资源
+\end{itemize}
+
+\mySamllsection{把协程内存分配映射到栈上}
+
+C++ 标准库提供了多种内存资源(见表 18.1 标准内存资源)。你也可以组合它们,让一种方式在内部使用另一种方式。此外,你还可以定义自己的内存资源,以实现自己的内存管理策略。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{内存资源} & \textbf{行为} \\
+\midrule
+\endfirsthead
+\endhead
+\code{new\_delete\_resource()} & 返回一个调用 new 与 delete 的内存资源指针 \\
+\code{synchronized\_pool\_resource} & 创建碎片少、线程安全的内存资源的类 \\
+\code{unsynchronized\_pool\_resource} & 创建碎片少、非线程安全的内存资源的类 \\
+\code{monotonic\_buffer\_resource} & 创建从不释放、可选用传入缓冲、非线程安全的内存资源的类 \\
+\code{null\_memory\_resource()} & 返回一个每次分配都失败的内存资源指针 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 18.1 标准内存资源
+\end{center}
+
+下面的示例演示如何使用标准内存资源,让协程在栈上而不是堆上分配内存。\footnote{感谢 Tomasz Kaminski 协助完成这个示例。}
+
+\filename{coro/genstack.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <array>
+#include <utility>
+#include <cstddef>     // for std::byte
+#include <memory>
+#include <memory_resource>
+#include <generator>
+
+// coroutine using passed memory resource to hold its state:
+std::pmr::generator<long> fibonacci(std::allocator_arg_t,
+                                    std::pmr::polymorphic_allocator<>,
+                                    int num)
+{
+  // first two numbers are 1:
+  long a = 1;
+  long b = 1;
+  co_yield a;             // SUSPEND with first number
+  co_yield b;             // SUSPEND with second number
+  // loop over sums of previous two numbers:
+  for (int i = 0; i < num-2; ++i) {
+    auto sum = a + b;
+    co_yield sum;   // SUSPEND with third to num-th number
+    a = std::exchange(b, sum);
+  }
+}
+
+int main()
+{
+  // memory pool operating on 1k memory on the stack:
+  std::array<std::byte, 1'000> buf;
+  std::pmr::monotonic_buffer_resource pool{buf.data(), buf.size(),
+                                           std::pmr::null_memory_resource()};
+
+  // call coroutine using the memory pool:
+  for (auto val : fibonacci(std::allocator_arg, &pool, 10)) {
+    std::cout << val << ' ';
+  }
+  std::cout << '\n';
+}
+\end{cpp}
+
+同样,这是一个生成前 \inlcpp{num} 个斐波那契值的协程。不过这次它的定义方式不同:
+
+\begin{cpp}
+std::pmr::generator<long> fibonacci(std::allocator_arg_t,
+                                    std::pmr::polymorphic_allocator<>,
+                                    int num)
+{
+  ...
+}
+\end{cpp}
+
+有两点特别之处:
+
+\begin{itemize}
+\item
+我们使用类型 \inlcpp{std::pmr::generator<>}
+
+\item
+在功能参数 \inlcpp{num} 之前,我们声明了两个额外的位于最前面的参数:
+\begin{itemize}
+\item
+标签参数 \inlcpp{std::allocator_arg_t},用于表示同时传入了一个多态分配器。
+
+\item
+传入的多态分配器对应的参数。
+\end{itemize}
+\end{itemize}
+
+如你所见,我们无需处理分配器参数;它们在生成器协程框架内部被使用。顺序很重要:分配器参数必须位于最前面。
+
+这样一来,现在调用协程需要为分配器参数提供两个额外实参:
+
+\begin{cpp}
+std::array<std::byte, 1'000> buf;
+std::pmr::monotonic_buffer_resource pool{buf.data(), buf.size(),
+                                        std::pmr::null_memory_resource()};
+
+... fibonacci(std::allocator_arg, &pool, 10) ...
+\end{cpp}
+
+第一个实参仅用于表示传入了分配器。第二个实参是要使用的分配器。这里,我们使用一个标准内存池,它在由 \inlcpp{buf} 声明、保留在栈上的 1000 字节缓冲上运行。该资源以 \inlcpp{null_memory_resource()} 作为后备,因此内存不足时会抛出 \inlcpp{std::bad_alloc} 异常(而不是像默认后备那样在堆上再分配更多内存)。
+
+同样,你也可以使用在堆上预先分配的原始内存,或声明为数据段一部分的内存。
+
+你唯一需要确保的是:在协程的整个生命周期内,内存池的内存都独占可用。
+
+\mySamllsection{用 PMR 实现用户定义的协程内存分配}
+
+借助 PMR,你也可以相当容易地实现自己处理生成器协程内存请求的方式,只需实现自己的内存资源。
+
+例如,考虑一个内存资源,它在把所有内存请求委托给底层内存资源之前先对其进行追踪:
+
+\filename{coro/tracingpmr.hpp}
+
+\begin{cpp}
+#include <iostream>
+#include <memory_resource>
+
+// PMR memory resource that traces allocations
+class TracingPMR : public std::pmr::memory_resource
+{
+  std::pmr::memory_resource* upstream; // wrapped memory resource
+
+ public:
+  // we wrap the passed or the default resource:
+  explicit TracingPMR(std::pmr::memory_resource* us
+                       = std::pmr::get_default_resource())
+   : upstream{us} {
+  }
+ private:
+  // trace allocations:
+  void* do_allocate(std::size_t bytes,
+                    std::size_t alignment) override {
+    std::cout << "allocate " << bytes << " Bytes\n";         // trace
+    void* ret = upstream->allocate(bytes, alignment);        // delegate to upstream
+    return ret;
+  }
+
+  // trace deallocations:
+  void do_deallocate(void* ptr, std::size_t bytes,
+                     std::size_t alignment) override {
+    std::cout << "deallocate " << bytes << " Bytes\n";       // trace
+    upstream->deallocate(ptr, bytes, alignment);             // delegate to upstream
+  }
+
+  // interchangeability of objects of this resource type:
+  bool do_is_equal(const std::pmr::memory_resource& r2) const noexcept
+                                                       override {
+    return this == &r2 ||                                    // same object or
+           (dynamic_cast<const TracingPMR*>(&r2) != nullptr  // same type and
+             && upstream->is_equal(r2));                     // same upstream
+  }
+};
+\end{cpp}
+
+如你所见,你只需:
+
+\begin{itemize}
+\item
+从 \inlcpp{std::pmr::memory_resource} 派生
+
+\item
+实现私有成员:
+\begin{itemize}
+\item
+\inlcpp{do_allocate()} 分配内存
+
+\item
+\inlcpp{do_deallocate()} 释放内存
+
+\item
+\inlcpp{do_is_equal()} 定义你的类型是否以及何时可以交换与另一个内存资源对象分配的内存
+\end{itemize}
+\end{itemize}
+
+可以这样使用这个内存资源:
+
+\filename{coro/gentrace.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <utility>
+#include <generator>
+#include "tracingpmr.hpp"
+
+// coroutine using passed memory resource to hold its state:
+std::pmr::generator<long> fibonacci(std::allocator_arg_t,
+                                    std::pmr::polymorphic_allocator<>,
+                                    int num)
+{
+  // first two numbers are 1:
+  long a = 1;
+  long b = 1;
+  co_yield a;             // SUSPEND with first number
+  co_yield b;             // SUSPEND with second number
+  // loop over sums of previous two numbers:
+  for (int i = 0; i < num-2; ++i) {
+    auto sum = a + b;
+    co_yield sum;   // SUSPEND with third to num-th number
+    a = std::exchange(b, sum);
+  }
+}
+
+int main()
+{
+  // init a tracing memory resource:
+  TracingPMR pool;
+  {
+    std::cout << "*** init coroutine:\n";
+    auto gen = fibonacci(std::allocator_arg, &pool, 10);
+
+    std::cout << "*** call begin():\n";
+    auto pos = gen.begin();
+
+    std::cout << "*** loop with *pos and ++pos:\n";
+    while (pos != gen.end()) {
+      std::cout << *pos << ' ';
+      ++pos;                    // RESUME
+    }
+    std::cout << '\n';
+
+    std::cout << "*** destroy coroutine:\n";
+  }
+  std::cout << "*** destroy pool\n";
+}
+\end{cpp}
+
+程序输出展示了内存究竟在何时被分配:
+
+\begin{shell}
+*** init coroutine:
+allocate 192 Bytes
+*** call begin():
+*** loop with *pos and ++pos:
+1 1 2 3 5 8 13 21 34 55
+*** destroy coroutine:
+deallocate 192 Bytes
+*** destroy pool
+\end{shell}
+
+正如本节开头所讨论的,协程状态(参数与局部内存)的全部内存在协程初始化时分配,在返回的生成器销毁时释放。
+
+\mySamllsection{使用默认 PMR 资源}
+
+你也可以定义一个默认 PMR 资源:
+
+\begin{cpp}
+TracingMemoryResource tracingPool;
+std::pmr::set_default_resource(&tracingPool);
+\end{cpp}
+
+这种情况下,只需使用类型 \inlcpp{std::pmr::generator<>},但可以省去分配器参数:
+
+\begin{cpp}
+std::pmr::generator<long> fibonacci(int num)
+{
+  ...
+}
+...
+auto gen = fibonacci(10);         // 初始化 PMR 生成器协程
+\end{cpp}
+
+下面的代码可以确保你的程序绝不会使用一个未经编译器优化、从而在堆上分配内存的 PMR 生成器协程:
+
+\begin{cpp}
+// 如果 PMR 生成器协程在堆上分配内存,则运行时报错:
+std::pmr::set_default_resource(std::pmr::null_memory_resource());
+\end{cpp}
+
+事实上,PMR 类型的任何堆分配都会导致抛出 \inlcpp{std::bad_alloc} 异常。

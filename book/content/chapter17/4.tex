@@ -1,0 +1,59 @@
+% 原文标题: 17.4 Parallel Use of std::generator<> Coroutines
+
+协程的多个实例可以共存。每个实例都有自己的状态。
+
+考虑下面的示例,使用带参数的 \inlcpp{fibonacci()} 协程:
+
+\filename{coro/fibo3multi.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <ranges>
+#include "fibo3.hpp"
+
+int main()
+{
+  // 初始化两个不同的斐波那契数协程:
+  auto fibo5 = fibonacci(5);                                                   // 前 5 个斐波那契数
+  auto fibo10 = fibonacci(10) | std::views::drop(3);                           // 第 4 到第 10 个斐波那契数
+
+  // 启动两个协程:
+  auto pos5 = fibo5.begin();                   // 恢复第一个协程
+  auto pos10 = fibo10.begin();                 // 恢复第二个协程三次
+
+  // 只要还有值,就遍历两个生成器的值:
+  while (pos5 != fibo5.end() || pos10 != fibo10.end()) {
+    if (pos5 != fibo5.end()) {
+      std::cout << "fibo5: " << *pos5 << " ";
+      ++pos5;                     // 恢复第一个协程
+    }
+    if (pos10 != fibo10.end()) {
+      std::cout << "fibo10: " << *pos10;
+      ++pos10;                    // 恢复第二个协程
+    }
+    std::cout << '\n';
+  }
+}
+\end{cpp}
+
+程序并行初始化 \inlcpp{fibonacci()} 协程的两个实例,它们具有不同的状态。我们遍历两个协程的所有(剩余)元素。这意味着我们在 \inlcpp{main()} 与两个协程之间来回切换。注意,这一切都在同一个线程内完成;同一时刻只执行一段代码。
+
+程序输出如下:
+
+\begin{shell}
+fibo5: 1 fibo10: 3
+fibo5: 1 fibo10: 5
+fibo5: 2 fibo10: 8
+fibo5: 3 fibo10: 13
+fibo5: 5 fibo10: 21
+fibo10: 34
+fibo10: 55
+\end{shell}
+
+再次注意,在初始化第二个协程之后,语句
+
+\begin{cpp}
+auto pos10 = fibo10.begin();             // 恢复第二个协程三次
+\end{cpp}
+
+会恢复底层协程三次,因为 drop 视图忽略了一次挂起所产生的前三个值。

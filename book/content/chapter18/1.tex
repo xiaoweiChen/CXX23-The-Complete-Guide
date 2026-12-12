@@ -1,0 +1,114 @@
+% 原文标题: 18.1 Exception Handling of std::generator<>
+
+协程接口类可以定义协程中抛出的异常如何处理。本节描述 \inlcpp{std::generator<>} 接口类模板是如何配置这种异常处理的。
+
+\mySubsubsection{18.1.1}{std::generator<> 的通用异常处理}
+
+当协程执行其代码时,如果抛出了一个未在局部处理的异常,协程停止执行,并把异常传播给协程接口。在接口类型的子类型 \inlcpp{promise_type} 中会调用成员函数 \inlcpp{unhandled_exception()},由它实现对未处理异常的处理方式。
+
+\inlcpp{std::generator<>} 把异常传播给启动/恢复协程的调用处。因此,\inlcpp{begin()} 与 \inlcpp{++} 都可能从协程抛出异常:
+
+\begin{cpp}
+auto gen = coro();             // 初始化协程
+auto pos = gen.begin();        // 启动协程 => 可能抛出异常
+while (pos != gen.end()) {
+  process(*pos);
+  ++pos;                       // 恢复协程 => 可能抛出异常
+}
+\end{cpp}
+
+当协程抛出异常时,它处于以下状态:
+
+\begin{itemize}
+\item
+协程被立即挂起。
+
+\item
+协程已到达其末尾,因此 \inlcpp{pos==gen.end()} 成立。
+
+\item
+没有可处理的已产生值。尝试处理它会导致未定义行为。
+\end{itemize}
+
+考虑下面的协程,它在第二个 \inlcpp{co_yield} 之后抛出异常:
+
+\filename{coro/genexcept.hpp}
+
+\begin{cpp}
+#include <iostream>
+#include <exception>
+#include <generator>
+
+std::generator<int> coroWithException()
+{
+  std::cout << "\t** coro(): yield 1" << std::endl;
+  co_yield 1;                                       // 以 1 挂起
+
+  std::cout << "\t** coro(): yield 2" << std::endl;
+  co_yield 2;                                       // 以 2 挂起
+
+  std::cout << "\t** coro(): THROW" << std::endl;
+  throw std::runtime_error{"error in coroutine"};   // 抛出异常
+  std::cout << "\t** coro(): not reached" << std::endl;
+}
+\end{cpp}
+
+在 \inlcpp{main()} 中,我们调用该协程,并在局部处理由 \inlcpp{++} 恢复协程时产生的异常:
+
+\filename{coro/genexcept.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <exception>
+#include "genexcept.hpp"
+
+int main()
+{
+  auto gen = coroWithException();
+
+  std::cout << "begin(): " << std::endl;
+  auto pos = gen.begin();                              // 启动协程 => 可能抛出异常
+
+  while (pos != gen.end()) {
+    std::cout << "got: " << *pos << std::endl;
+    std::cout << "++pos: " << std::endl;
+    try {
+      ++pos;                                    // 恢复协程 => 可能抛出异常
+    }
+    catch (const std::exception& e) {           // 在局部处理来自 ++pos 的异常
+      std::cout << "EXCEPTION: " << e.what() << std::endl;
+    }
+  }
+  std::cout << "at end()" << std::endl;
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+begin():
+       ** coro(): yield 1
+got: 1
+++pos:
+       ** coro(): yield 2
+got: 2
+++pos:
+       ** coro(): THROW
+EXCEPTION: error in coroutine
+at end()
+\end{shell}
+
+无论是用 \inlcpp{begin()} 启动协程,还是第一次用 \inlcpp{++pos} 恢复它,协程都会一直运行到以某个已产生的值挂起为止。第二次调用 \inlcpp{++pos} 时,协程再次恢复并到达 \inlcpp{throw} 语句。生成器协程接口把异常传播给调用方,因此 \inlcpp{++pos} 实际上抛出了来自协程的异常,并在局部得到处理:
+
+\begin{cpp}
+try {
+  ++pos;                                            // 恢复协程 => 可能抛出异常
+}
+catch (const std::exception& e) {                    // 在局部处理来自 ++pos 的异常
+  std::cout << "EXCEPTION: " << e.what() << std::endl;
+}
+\end{cpp}
+
+继续循环时,生成器接口 \inlcpp{gen} 与迭代器 \inlcpp{pos} 仍然存在。然而循环会终止,因为协程的状态是已经结束。
+
+在实践中,你最好编写一个更通用的 catch 子句,把 \inlcpp{gen.begin()} 的调用也涵盖进去,以防协程在第一次挂起之前就抛出异常。

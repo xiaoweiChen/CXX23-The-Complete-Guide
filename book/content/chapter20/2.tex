@@ -1,0 +1,314 @@
+% 原文标题: 20.2 Using Output Span Streams
+
+新的 span 流类型提供了一种方式:无需分配内存、也不会越过末尾操作,即可直接向字符缓冲区格式化写入和从中格式化读取。
+
+\mySubsubsection{20.2.1}{输出 span 流示例}
+
+作为第一个示例,我们像上面的动机示例那样使用一个 span 流。
+
+\mySamllsection{使用传统 I/O 的输出 span 流}
+
+使用 \inlcpp{operator <<} 的传统 I/O 时,程序如下:
+
+\filename{lib/ospanstream1.cpp}
+
+\begin{cpp}
+#include <print>
+#include <spanstream>
+
+int main()
+{
+  // fix-sized buffer initialized with 33 ’?’ and a null terminator:
+  constexpr int len = 33;
+  char buf[len+1]{};
+  for (int i = 0; i < len; ++i) buf[i] = '?';
+  std::println("buf: {:?}", buf);
+
+  // create a span stream to the whole static char buffer:
+  std::ospanstream strBuf{buf};
+
+  double d = 47.11;
+  strBuf << "double d: " << d;
+  std::println("buf: {:?}", buf);
+
+  strBuf << " <end>";
+  std::println("buf: {:?}", buf);
+
+  strBuf << '\0';
+  std::println("buf: {:?}", buf);
+}
+\end{cpp}
+
+程序输出同样如下:
+
+\begin{shell}
+buf: "?????????????????????????????????"
+buf: "double d: 47.11??????????????????"
+buf: "double d: 47.11 <end>????????????"
+buf: "double d: 47.11 <end>"
+\end{shell}
+
+有意思的部分是输出 span 流的声明:
+
+\begin{cpp}
+std::ospanstream strBuf{buf};
+\end{cpp}
+
+输出 span 流的构造函数接收一个字符类型、动态 extent 的 span:\inlcpp{std::span<char>}。这意味着可以传入任何能隐式转换为该类型的对象。例如:
+
+\begin{cpp}
+std::ospanstream spStrm1{std::span<char>{buf}};              // 直接传入所请求类型
+std::ospanstream spStrm2{buf};                               // 转换为 std::span<char>
+std::ospanstream spStrm2{{buf, len}};                        // 传入带初始长度的 span
+std::ospanstream spStrm4{buf | std::views::drop(5)}; // 跳过前 5 个字符再覆盖
+\end{cpp}
+
+注意,初始化 span 流时最好不要覆盖底层缓冲区的最后一个字符,以便在那里保存空终止符。由于 span 会占用初始化数组的整个大小,那时需要调用类似下面的代码:
+
+\begin{cpp}
+char buf[len]{};
+...
+// create a span stream to static char buffer skipping the last character:
+std::ospanstream strBuf{{buf, sizeof(buf)-1}};
+\end{cpp}
+
+程序其余部分只是像普通输出流一样使用该 span 流:
+
+\begin{cpp}
+double d = 47.11;
+strBuf << "double d: " << d;
+...
+strBuf << " <end>";
+std::println("buf: {:?}", buf);
+...
+strBuf << std::ends;
+\end{cpp}
+
+可以看到,我们覆盖已有字符,而没有写入新的空终止符。因此,在显式写入更早的空终止符 \inlcpp{'\0'}(同样也可以写 \inlcpp{std::ends})之前,打印缓冲区 \inlcpp{buf} 仍会写出剩余的问号。
+
+只要底层连续字符范围有效,该 span 流就有效。用无效大小初始化 span 流会导致未定义行为。
+
+\mySamllsection{配合 std::print() 使用输出 span 流}
+
+当然,也可以用 \inlcpp{std::print()} 和 \inlcpp{std::println()} 向 span 流格式化写入。要得到相同行为,代码如下:
+
+\filename{lib/ospanstream1print.cpp}
+
+\begin{cpp}
+#include <print>
+#include <spanstream>
+
+int main()
+{
+  // fix-sized buffer initialized with 33 ’?’ and a null terminator:
+  constexpr int len = 33;
+  char buf[len+1]{};
+  for (int i = 0; i < len; ++i) buf[i] = '?';
+  std::println("buf: {:?}", buf);
+
+  // create a span stream to the whole static char buffer:
+  std::ospanstream strBuf{buf};
+
+  double d = 47.11;
+  std::print(strBuf, "double d: {}", d);
+  std::println("buf: {:?}", buf);
+
+  std::print(strBuf, " <end>");
+  std::println("buf: {:?}", buf);
+
+  strBuf.put('\0');                                 // ensure buf ends with a null terminator
+  std::println("buf: {:?}", buf);
+}
+\end{cpp}
+
+注意,在这种情况下,同样必须把空终止符显式写入 span 流所引用的缓冲区,才能把该缓冲区作为有效的 C 字符串使用。
+
+\mySubsubsection{20.2.2}{输出 span 流的成员函数}
+
+输出 span 流的接口非常小。表 20.1 列出了除从基类型 \inlcpp{std::ostream<>} 派生的通常操作之外,专门为 \inlcpp{std::ospanstream} 对象提供的所有操作。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{ospanstream\{sp\}} & 创建在 span sp 上操作的输出 span 流 \\
+\code{ospanstream\{sp, acc\}} & 创建在 span sp 上、以访问模式 acc 操作的输出 span 流 \\
+\code{ospanstream\{tmpOspStrm\}} & 移动构造函数 \\
+\code{ospStrm = tmpOspStrm} & 移动赋值 \\
+\code{swap()} & 在两个对象之间交换预期/非预期值 \\
+\code{destructor} & 销毁 span 流对象 \\
+\code{span()} & 以 span 形式返回当前内容 \\
+\code{span(sp)} & 重新初始化底层 span 流 \\
+\code{rdbuf()} & 返回对底层 span 流缓冲区的访问 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 20.1 std::ospanstream<> 的操作
+\end{center}
+
+\mySamllsection{使用成员函数 span()}
+
+最有意思的成员函数是 \inlcpp{span()}。不带任何参数时,它以 \inlcpp{std::span<>} 的形式返回当前 span 流内容。这样就能取得当前内容(即使没有写入空终止符)及其大小。考虑下面的程序:
+
+\filename{lib/ospanstream2.cpp}
+
+\begin{cpp}
+#include <print>
+#include <spanstream>
+
+int main()
+{
+  // fix-sized buffer initialized with 33 ’?’ and a null terminator:
+  constexpr int len = 33;
+  char buf[len+1]{};
+  for (int i = 0; i < len; ++i) buf[i] = '?';
+  std::println("buf: {:?}", buf);
+
+  // create a span stream to the whole static char buffer:
+  std::ospanstream strBuf{buf};
+
+  double d = 47.11;
+  strBuf << "d: " << d;
+  std::println("buf: {:?}", buf);
+  auto sp1 = strBuf.span();
+  std::println("{} chars: {}", sp1.size(), sp1);
+
+  strBuf << '\0';
+  std::println("buf: {:?}", buf);
+  auto sp2 = strBuf.span();
+  std::println("{} chars: {}", sp2.size(), sp2);
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+buf: "?????????????????????????????????"
+buf: "d: 47.11?????????????????????????"
+8 chars: [’d’, ’:’, ’ ’, ’4’, ’7’, ’.’, ’1’, ’1’]
+buf: "d: 47.11"
+9 chars: [’d’, ’:’, ’ ’, ’4’, ’7’, ’.’, ’1’, ’1’, ’\u{0}’]
+\end{shell}
+
+可以看到,程序末尾用 \inlcpp{std::ends} 写入的空终止符,在输出 span 流所写入的缓冲区中成为一个二进制字符。所写字符的大小增加了;借助字符串新的调试输出格式,可以看到最后一个字符是该 span 的一部分。
+
+\mySubsubsection{20.2.3}{使用流操作}
+
+span 流是 I/O 流,提供通常的 API:
+
+\begin{itemize}
+\item
+可以传入不同的访问模式。
+
+\item
+可以用 \inlcpp{good()} 或把它作为布尔值检查和修改其状态,还有 \inlcpp{eof()}、\inlcpp{fail()}、\inlcpp{bad()}、\inlcpp{clear()}。
+
+\item
+可以移动读位置和/或写位置。
+
+\item
+可以直接处理底层流缓冲区。
+
+\item
+可以移动 span 流。不过必须确保底层范围/span 的生命周期合适。
+\end{itemize}
+
+下面的示例演示对输出 span 流使用通用输出流操作:
+
+\filename{lib/ospanstream3.cpp}
+
+\begin{cpp}
+#include <print>
+#include <spanstream>
+
+int main()
+{
+  // fix-sized buffer initialized with 10 ’?’ and 5 null terminators:
+  constexpr int len = 15;
+  char buf[len]{};                            // braces to initialize with null terminators
+  for (int i = 0; i < 10; ++i) buf[i] = '?'; // overwrite with 10 ’?’
+  std::println("buf: {:?} (size: {})", buf, std::size(buf));
+
+  // create a span stream to the static char buffer:
+  // - pass len-1 to keep last null terminator alive
+  std::ospanstream ospStrm{{buf, len-1}};
+
+  // skip 2 characters:
+  ospStrm.seekp(2, std::ios::cur);
+
+  // write doubles as long as the span stream is valid:
+  for (int i = 0; ospStrm; ++i) {
+    // print current content of buf and the span stream:
+    std::println("buf: {}", buf);
+    std::println("              {}", ospStrm.span());
+
+    // write the next value:
+    ospStrm << ' ' << i * 1.1;
+  }
+}
+\end{cpp}
+
+首先,我们初始化一个 15 个字符的缓冲区,含 10 个问号和 5 个空终止符:
+
+\begin{cpp}
+constexpr int len = 15;
+char buf[len]{};                                      // braces to initialize with null terminators
+for (int i = 0; i < 10; ++i) buf[i] = '?'; // overwrite with ten ’?’
+\end{cpp}
+
+然后,我们初始化 span 流,使其在该缓冲区除最后一个字符外的部分上操作,以确保末尾始终有一个空终止符:
+
+\begin{cpp}
+std::ospanstream ospStrm{{buf, len-1}};
+\end{cpp}
+
+之后,通过移动 span 缓冲区的写指针跳过两个字符:
+
+\begin{cpp}
+ospStrm.seekp(2, std::ios::cur);
+\end{cpp}
+
+最后,只要浮点数放得下就写入,并在 span 流有效期间打印缓冲区。
+
+程序输出如下:
+
+\begin{shell}
+buf: "??????????" (size: 15)
+buf: ??????????
+     [’?’, ’?’]
+buf: ?? 0??????
+     [’?’, ’?’, ’ ’, ’0’]
+buf: ?? 0 1.1??
+     [’?’, ’?’, ’ ’, ’0’, ’ ’, ’1’, ’.’, ’1’]
+buf: ?? 0 1.1 2.2
+     [’?’, ’?’, ’ ’, ’0’, ’ ’, ’1’, ’.’, ’1’, ’ ’, ’2’, ’.’, ’2’]
+\end{shell}
+
+打印缓冲区 \inlcpp{buf}:
+
+\begin{cpp}
+std::println("buf: {}", buf);
+\end{cpp}
+
+可以看到缓冲区 \inlcpp{buf} 被覆盖,直到填满:
+
+\begin{shell}
+buf: "??????????" (size: 15)
+buf: ??????????
+buf: ?? 0??????
+buf: ?? 0 1.1??
+buf: ?? 0 1.1 2.2
+\end{shell}
+
+打印 span 流的 \inlcpp{span()},可以看到到目前为止用该流写出的字符:
+
+\begin{shell}
+buf: "??????????" (size: 15)
+     ['?', '?']
+     ['?', '?', ' ', '0']
+     ['?', '?', ' ', '0', ' ', '1', '.', '1']
+     ['?', '?', ' ', '0', ' ', '1', '.', '1', ' ', '2', '.', '2']
+\end{shell}

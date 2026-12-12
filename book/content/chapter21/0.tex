@@ -1,0 +1,5 @@
+% 原文标题: Flat Containers std::flat_set and std::flat_map
+
+C++23 引入了标准关联容器(set、multiset、map、multimap)的一种变体,其内部在连续内存中保存元素。与传统关联容器基于节点(node-based)的实现相比,这种方式可以带来显著更好的性能:迭代更快,并且避免为每个元素分配和释放内存。
+
+本章描述这些新容器。为简洁起见,本书把它们称为扁平容器(flat containers),即扁平关联容器(flat associative containers)的简称。注意,它们实际上是容器适配器(container adaptor),因为你可以配置用于保存元素的底层容器类型。

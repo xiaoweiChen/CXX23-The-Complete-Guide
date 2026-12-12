@@ -1,0 +1,211 @@
+% 原文标题: 18.4 Using Nested std::generator<> Coroutines
+
+协程可以调用其他协程(直接或间接)。甚至允许递归协程调用。
+
+在协程框架内部,这需要接口类做特殊准备。原因是 C++ 中的协程方案是无栈的。其后果是你不能直接在协程挂起的位置恢复它。恢复总是试图继续外层协程(因为只有它的当前位置保存在其状态中)。协程接口必须以这样的方式实现:把恢复请求委托给内层协程。
+
+\mySubsubsection{18.4.1}{调用嵌套的 std::generator<> 协程}
+
+\inlcpp{std::generator<>} 也支持使用 \inlcpp{std::generator<>} 协程接口的嵌套协程调用。该接口的实现方式使得被挂起的生成器协程可以恢复内层生成器协程。为此,C++ 标准库提供了辅助函数模板 \inlcpp{std::ranges::elements_of<>()}。
+
+假设你有一个带参数的 \inlcpp{fibonacci()} 协程:
+
+\begin{cpp}
+std::pmr::generator<long> fibonacci(int num)
+{
+  ...
+}
+\end{cpp}
+
+一个调用该协程两次的包装协程可以如下所示:
+
+\filename{coro/fibo5wrap.hpp}
+
+\begin{cpp}
+#include <generator>
+#include <ranges>
+#include "fibo5.hpp"
+
+std::generator<long> testFibonacci()
+{
+  // yield the first 10 Fibonacci numbers:
+  co_yield std::ranges::elements_of(fibonacci(10));
+
+  co_yield 9999;        // yield 9999 as separator
+
+  // yield the last two of the first 10 Fibonacci numbers again:
+  co_yield std::ranges::elements_of(fibonacci(10) | std::views::drop(8));
+
+  co_yield 9999;        // yield 9999 as separator
+
+  // yield the first Fibonacci number:
+  co_yield std::ranges::elements_of(fibonacci(1));
+}
+\end{cpp}
+
+可以这样调用这个协程:
+
+\filename{coro/fibo5wrap.cpp}
+
+\begin{cpp}
+#include <print>
+#include "fibo5wrap.hpp"
+
+int main()
+{
+  std::println("{}", testFibonacci());
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+[1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 9999, 34, 55, 9999, 1]
+\end{shell}
+
+\inlcpp{std::ranges::elements_of<>()} 是一个函数模板,它为传入的范围打上标签,表示“不要把整个范围作为一个整体处理,而要逐个元素处理”。生成器类在 \inlcpp{co_yield} 语句中使用这个标签,逐个元素地产出,而不是把所有元素作为整体产出。
+
+下面语句的效果:
+
+\begin{cpp}
+co_yield std::ranges::elements_of(rg);
+\end{cpp}
+
+与下面语句的效果几乎相同:
+
+\begin{cpp}
+for (auto&& elem : rg) {
+  co_yield elem;
+}
+\end{cpp}
+
+因此,第一条 \inlcpp{co_yield} 语句:
+
+\begin{cpp}
+co_yield std::ranges::elements_of(fibonacci(10));
+\end{cpp}
+
+等价于:
+
+\begin{cpp}
+for (auto&& elem : fibonacci(10)) {
+  co_yield elem;
+}
+\end{cpp}
+
+如果没有 \inlcpp{std::ranges::elements_of()},该 \inlcpp{co_yield} 语句会产出一个 \inlcpp{std::generator<long>} 类型的对象:
+
+\begin{cpp}
+co_yield fibonacci(10); // 错误:把生成器产出给调用方
+\end{cpp}
+
+\inlcpp{std::ranges::elements_of()} 的参数可以是任意范围。语句:
+
+\begin{cpp}
+std::vector coll{47, 11, 15, 8};
+co_yield std::ranges::elements_of(coll);
+\end{cpp}
+
+等价于:
+
+\begin{cpp}
+co_yield 47;
+co_yield 11;
+co_yield 15;
+co_yield 8;
+\end{cpp}
+
+因此,下面的语句同样可以正常工作:
+
+\begin{cpp}
+co_yield std::ranges::elements_of(fibonacci(10) | std::views::drop(8));
+\end{cpp}
+
+\mySubsubsection{18.4.2}{递归的 std::generator<> 示例}
+
+生成器协程可以递归地调用生成器协程。
+
+考虑下面的示例:
+
+\filename{coro/genrec.hpp}
+
+\begin{cpp}
+#include <string>
+#include <filesystem>
+#include <generator>
+#include <ranges>
+
+std::generator<std::string> allFiles(const std::filesystem::path& p)
+{
+  if (is_directory(p)) { // if path p is a directory
+    // iterate with a coroutine over the subdirectory:
+    for (const auto& e : std::filesystem::directory_iterator{p}) {
+      co_yield std::ranges::elements_of(allFiles(e.path()));
+    }
+  }
+  else {
+    // yield the normalized filename:
+    co_yield p.lexically_normal().string();
+  }
+}
+\end{cpp}
+
+可以用下面的调用递归地打印当前目录下的所有文件(前提是你有访问权限):
+
+\filename{coro/genrecmain.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include "genrectrace.hpp"
+
+int main()
+{
+  std::cout << "All files:\n";
+  for (const auto& f : allFiles(".")) {
+    std::cout << " " << f << "\n";
+  }
+}
+\end{cpp}
+
+如果开启内存分配追踪,可以看到每产出一个文件名就会调用一个子协程,由它分配自己的堆内存(见 \code{coro/genrectrace.hpp} 与 \code{coro/genrecmain.cpp})。例如,输出可能如下:
+
+\begin{shell}
+All files:
+allocate 288 Bytes
+allocate 288 Bytes
+  cororec.hpp
+deallocate 288 Bytes
+allocate 288 Bytes
+  cororecmain.cpp
+deallocate 288 Bytes
+allocate 288 Bytes
+  cororectrace.cpp
+deallocate 288 Bytes
+allocate 288 Bytes
+  cororectrace.exe
+deallocate 288 Bytes
+allocate 288 Bytes
+  cororectrace.hpp
+deallocate 288 Bytes
+allocate 288 Bytes
+allocate 288 Bytes
+allocate 288 Bytes
+  sub/sub/inner.cpp
+deallocate 288 Bytes
+deallocate 288 Bytes
+allocate 288 Bytes
+  sub/test.cpp
+deallocate 288 Bytes
+deallocate 288 Bytes
+allocate 288 Bytes
+allocate 288 Bytes
+  sub2/test.cpp
+deallocate 288 Bytes
+deallocate 288 Bytes
+allocate 288 Bytes
+  tracingpmr.hpp
+deallocate 288 Bytes
+deallocate 288 Bytes
+\end{shell}
+
+可以看到,每个协程都为其局部状态分配内存;由于调用的始终是同一个协程,内存大小始终相同。当然,这可能成为性能问题,因此最好避免协程的递归调用(至少不要用这种朴素方式)。

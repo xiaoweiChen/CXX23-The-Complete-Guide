@@ -1,0 +1,134 @@
+% 原文标题: 21.3 Internal Layout of Flat Containers
+
+扁平容器是容器适配器:
+
+\begin{itemize}
+\item
+扁平集合包装一个顺序容器,用于保存所有值。
+
+\item
+扁平映射包装两个顺序容器:一个保存键,另一个保存被映射的值。
+\end{itemize}
+
+默认情况下,内部使用 vector 作为容器(稍后演示如何使用其他容器类型)。因此,内部使用 vector 的扁平集合,其内部布局如图 21.1 所示。
+
+\begin{center}
+\includegraphics[width=0.8\textwidth]{book/content/chapter21/images/embedded_p403_9.png}\\
+图 21.1. 扁平集合的内部布局
+\end{center}
+
+以 vector 作为底层容器的扁平映射,其内部布局如图 21.2 所示。
+
+\begin{center}
+\includegraphics[width=0.8\textwidth]{book/content/chapter21/images/embedded_p404_10.png}\\
+图 21.2. 扁平映射的内部布局
+\end{center}
+
+在扁平容器的整个生命周期内,所有元素始终保持有序(并去除重复元素)。向映射插入新元素时,两个底层容器中已有的元素会同步移动,为新元素腾出空间。与 vector 的通常情况一样,不时发生的重分配会导致所有键和所有值都必须移动到新内存。
+
+少数成员函数允许程序员借助一个特殊的“有序标签(sorted tag)”绕过排序。注意,无法直接控制底层 vector 的内存预留,也无法查询其容量。不过,存在一些变通办法。
+
+\mySubsubsection{21.3.1}{使用其他容器类型}
+
+你可以指定使用不同的内部容器,前提是这些容器是顺序容器,支持 \inlcpp{push_back()} 和 \inlcpp{operator []} 等操作,并且其迭代器提供随机访问(能够在元素之间前后跳转)。
+
+考虑下面的示例:
+
+\filename{flat/flatmapconts.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <deque>
+#include <flat_map>
+
+int main()
+{
+    // 定义两个相关联的容器:
+    std::deque<std::string> last{"Turner", "Bond", "Holmes"};
+    std::vector<std::string> first{"Tina", "James", "Sherlock"};
+    std::println("last: {}", last);
+    std::println("first: {}", first);
+
+     // 用两个相关联的容器初始化一个扁平映射:
+     std::flat_map fm1{last, first};                                                  // 正确
+     std::println("fm1:   {}", fm1);
+
+     std::flat_map<std::string, std::string, std::less<std::string>,
+                   decltype(last), decltype(first)> fm2{last, first}; // 正确
+     std::println("fm2:   {}", fm2);
+
+     // 为两个相关联的容器声明一个扁平映射:
+     std::flat_map<std::string, std::string, std::less<std::string>,
+                   std::deque<std::string>, std::vector<std::string>> fm3;
+     ...
+     // 从两个容器赋值:
+     fm3 = decltype(fm3){last, first};                                                // 正确
+     std::println("fm3:   {}", fm3);
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+last: ["Turner", "Bond", "Holmes"]
+first: ["Tina", "James", "Sherlock"]
+fm1:   {"Bond": "James", "Holmes": "Sherlock", "Turner": "Tina"}
+fm2:   {"Bond": "James", "Holmes": "Sherlock", "Turner": "Tina"}
+fm3:   {"Bond": "James", "Holmes": "Sherlock", "Turner": "Tina"}
+\end{shell}
+
+我们把提供键的 deque 与提供值的 vector 中对应元素组合起来,初始化三个扁平映射。list 容器不能使用,因为它不提供随机访问。
+
+可以看到,用其他容器类型初始化扁平容器最简单的方式,是在构造函数中把容器作为参数传入。类模板参数推导出所有必要的类型:
+
+\begin{cpp}
+std::deque<std::string> last{"Turner", "Bond", "Holmes"};
+std::vector<std::string> first{"Tina", "James", "Sherlock"};
+...
+std::flat_map fm1{last, first};                 // 正确
+\end{cpp}
+
+或者,也可以像 fm2 和 fm3 那样显式指定所有模板参数。注意,按规则无法进行部分类模板参数推导:
+
+\begin{cpp}
+std::flat_map<std::string, std::string> fm4{last, first}; // 错误:不能部分 CTAD
+\end{cpp}
+
+最后,程序演示了之后如何替换新的底层容器:
+
+\begin{cpp}
+std::flat_map<std::string, std::string, std::less<std::string>,
+                std::deque<std::string>, std::vector<std::string>> fm3;
+...
+fm3 = decltype(fm3){last, first};          // 正确
+\end{cpp}
+
+注意,只传入容器、而不把它们显式转换为扁平映射的类型,无法通过编译:
+
+\begin{cpp}
+fm3 = {last, first};                         // 错误
+\end{cpp}
+
+接受一个或两个容器的构造函数会对元素排序(并去除重复)。如果初始容器的元素已经正确有序(且扁平集合/映射中无重复),可以通过把它作为额外的第一个参数告知构造函数,从而加快初始化:
+
+\begin{itemize}
+\item
+对于扁平集合或映射,必须把 \inlcpp{std::sorted_unique} 作为第一个参数传入。
+
+\item
+对于扁平多重集合或多重映射,必须把 \inlcpp{std::sorted_equivalent} 作为第一个参数传入。
+\end{itemize}
+
+例如:
+
+\begin{cpp}
+std::deque<std::string> last{"Bond", "Holmes", "Turner"};
+std::vector<std::string> first{"James", "Sherlock", "Tina"};
+ ...
+std::flat_map fm{std::sorted_unique, last, first};                   // 正确
+\end{cpp}
+
+使用“有序标签”后,初始化具有线性而非 n-log-n 的复杂度,因为省去了排序(和去除重复)。如果使用这些标签、而元素实际上并未排序,初始化结果为未定义行为。
+

@@ -1,0 +1,745 @@
+% 原文标题: 14.4 Transforming Views
+
+本节讨论 C++23 引入的、对所遍历元素产生修改后值的所有视图。
+
+\mySubsubsection{14.4.1}{enumerate 视图}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{属性} & \textbf{说明} \\
+\midrule
+\endfirsthead
+\endhead
+适配器 & \code{std::views::enumerate()} \\
+类型 & \code{std::ranges::enumerate\_view<>} \\
+内容 & 范围中每个元素及其下标的元组 \\
+元素类型 & 含下标与被引用元素的二元 \code{std::tuple<>} \\
+要求 & 至少为输入范围 \\
+类别 & 与传入范围相同,至多为随机访问 \\
+是否具有大小 & 作用于具有大小的范围时 \\
+是否为公共范围 & 作用于公共且具有大小的范围时 \\
+是否为借用范围 & 作用于借用范围时 \\
+缓存 & 无 \\
+可否 const 迭代 & 作用于可 const 迭代的范围时 \\
+const 传播 & 仅作用于右值范围时(元素 const 失效) \\
+\bottomrule
+\end{longtable}
+
+enumerate 视图把传入范围的所有元素引用为二元元组,元组的第一个成员是元素下标。
+
+下面是一个使用 enumerate 视图的完整示例程序:
+
+\filename{ranges/enumerateview.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::vector<std::string> coll{"tic", "tac", "toe"};
+  std::println("{}\n", coll);           // tic tac toe
+
+  for (auto [idx, elem] : std::views::enumerate(coll)) {
+    std::println("{}: {}", idx, elem); // 0:tic 1:tac 2:toe
+  }
+  std::println("");
+
+  for (auto [idx, elem] : coll | std::views::enumerate) {
+    std::println("{}: {}", idx, elem); // 0:tic 1:tac 2:toe
+  }
+  std::println("");
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+["tic", "tac", "toe"]
+
+0: tic
+1: tac
+2: toe
+
+0: tic
+1: tac
+2: toe
+\end{shell}
+
+每个元素的类型是一个 \inlcpp{std::tuple<>}:第一个元素是下标(从 0 开始),第二个元素是底层范围的当前元素。
+
+注意,声明 \inlcpp{auto [idx, val]} 使用了 C++17 引入的结构化绑定特性,可直接同时访问下标和值。也可以像下面这样用 \inlcpp{std::get<>()} 访问元组元素:
+
+\begin{cpp}
+for (auto elem : std::ranges::enumerate_view{coll}) {
+  std::cout << std::get<0>(elem) << ": " << std::get<1>(elem) << '\n';
+}
+\end{cpp}
+
+你可能会疑惑:为什么不用引用声明元素?稍后再讨论。
+
+不能指定不同的起始下标。只要底层范围中的元素可变,元素就可以被修改。这意味着会遇到引用元素的相关问题。
+
+\mySamllsection{enumerate 视图的类型}
+
+enumerate 视图也可以、通常也应当用范围适配器创建:
+
+\begin{cpp}
+std::views::enumerate(rg)
+rg | std::views::enumerate
+\end{cpp}
+
+与视图的惯例一致,enumerate 视图在内部把传入范围保存为视图(借助 \inlcpp{std::views::all()}):
+
+\begin{itemize}
+\item
+对传入的视图直接引用。
+
+\item
+对容器和其他非视图范围,间接引用:左值用 ref\_view,右值用 owning\_view。
+\end{itemize}
+
+例如:
+
+\begin{cpp}
+std::vector<std::string> vec;
+...
+std::views::enumerate(vec)                               // enumerate view of ref view to vector
+std::views::enumerate(std::move(vec))                    // enumerate view of owning view to vector
+std::views::enumerate(std::views::iota(1,9))             // enumerate view to iota view
+\end{cpp}
+
+因此,只要传入范围有效,enumerate 视图就有效(除非传入临时容器,此时容器被移入一个 owning 视图)。
+
+视图的类型是 \inlcpp{std::ranges::enumerate_view<>},模板形参是底层视图的类型。
+
+也可以不用范围适配器直接初始化 enumerate 视图:
+
+\begin{cpp}
+std::vector<std::string> vec;
+...
+std::ranges::enumerate v{vec};
+\end{cpp}
+
+\mySamllsection{enumerate 视图元素的类型}
+
+如前所述,每个元素的类型是一个 \inlcpp{std::tuple<>}:第一个元素是下标(从 0 开始),第二个元素是范围的当前元素。
+
+每个元素的确切类型是一个 \inlcpp{std::tuple<>}:下标类型是范围的差值类型,每个元素是范围的引用类型。这对元素的读写都有巨大影响,由此得到以下准则:
+
+\begin{itemize}
+\item
+范围元素使用 \inlcpp{auto} 或正确类型(带引用)。
+
+\item
+把元素整体声明为引用没有收益。
+
+\item
+把元素声明为 const 不起作用。
+\end{itemize}
+
+下面的示例展示了 enumerate 视图正确的元素类型:
+
+\begin{cpp}
+std::vector<std::string> coll{"tic", "tac", "toe"};
+
+for (std::tuple<int, std::string&> elem : coll | std::views::enumerate) {
+  ...
+}
+\end{cpp}
+
+下标是底层范围的差值类型,通常是一个较大的有符号整数类型。值是底层范围元素的引用,这样处理范围中的元素时不会复制它们。然而,这也意味着把元素声明为(const)引用并没有收益。使用 \inlcpp{auto} 时同样如此:
+
+\begin{cpp}
+std::vector<std::string> coll{"tic", "tac", "toe"};
+
+for (auto elem : coll | std::views::enumerate) ...                      // good performance
+for (const auto& elem : coll | std::views::enumerate) ...               // not better
+\end{cpp}
+
+如果不使用 \inlcpp{auto},务必确保元素类型正确:不要忘记指定对底层元素使用引用。若遗漏了引用,每个元素都会被复制,带来性能损失:
+
+\begin{cpp}
+for (std::tuple<int, std::string&> elem : coll | std::views::enumerate) ... // OK
+for (std::tuple<int, std::string> elem : coll | std::views::enumerate) ... // BAD
+\end{cpp}
+
+在第二个循环中,每个元素都被复制;本例中这可能意味着循环花费的时间明显超过必要水平。
+
+\mySamllsection{使用 enumerate 视图修改元素}
+
+只要底层范围中的元素可变,你总能修改 enumerate 视图引用的元素;即使不用引用声明元素也是如此。由于元组内部使用指向底层元素的引用,每个 enumerate 元素都是对底层范围元素的引用:
+
+\begin{cpp}
+for (auto elem : coll | std::views::enumerate) {
+  std::get<1>(elem) += "*";            // OK: compiles and modifies elements of coll
+}
+\end{cpp}
+
+或使用结构化绑定:
+
+\begin{cpp}
+for (auto [idx, val] : coll | std::views::enumerate) {
+  val += "*";                    // OK: compiles and modifies elements of coll
+}
+\end{cpp}
+
+\mySamllsection{失效的元素 const 声明}
+
+因此,enumerate 视图是会遇到引用元素问题的视图之一:即使把元素声明为 const,你仍然可以修改其值。考虑下面的示例:
+
+\filename{ranges/enumerateconst.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <ranges>
+
+// define different output for const and non-const objects:
+void print(const auto& arg)
+{
+  std::println("const: {}", arg);
+}
+void print(auto&& arg)
+{
+  std::println("non-const: {}", arg);
+}
+
+int main()
+{
+  std::vector<int> coll{47, 11};
+
+  for (const auto& val : coll) {
+    print(val);    // coll elements are const
+  }
+  std::println("");
+
+  for (const auto& val : coll | std::views::drop(1)) {
+    print(val);    // coll elements are const
+  }
+  std::println("");
+
+  for (const auto& [idx,val] : coll | std::views::enumerate) {
+    print(val);    // coll elements are no longer const
+  }
+  std::println("");
+
+  for (const auto& [idx,val] : coll | std::views::enumerate
+                                  | std::views::as_const) {
+    print(val);    // coll elements are const again
+  }
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+const: 47
+const: 11
+
+const: 11
+
+non-const: 47
+non-const: 11
+
+const: 47
+const: 11
+\end{shell}
+
+由于 enumerate 视图的元素是带有底层范围元素引用的元组,const 不会被传播。你仍然可以修改被引用元素:
+
+\begin{cpp}
+for (const auto& [idx, val] : coll | std::views::enumerate) { // const has no effect
+  print(val);                       // coll elements are no longer const
+}
+\end{cpp}
+
+使用 \inlcpp{get<>()} 语法时同样如此:
+
+\begin{cpp}
+for (const auto& elem : coll | std::views::enumerate) {                    // const has no effect
+  print(std::get<1>(elem));         // coll elements are no longer const
+}
+\end{cpp}
+
+要避免意外修改元素,有两种选择:
+
+\begin{itemize}
+\item
+使用 as\_const 视图:
+\begin{cpp}
+for (const auto& [idx,val] : coll | std::views::enumerate
+                                  | std::views::as_const) {
+  print(val);                       // coll elements are const again
+}
+\end{cpp}
+或直接:
+\begin{cpp}
+for (auto [idx,val] : coll | std::views::enumerate | std::views::as_const) {
+  print(val);                  // coll elements are const again
+}
+\end{cpp}
+
+\item
+用 const 引用完整限定元组成员。例如:
+\begin{cpp}
+for (std::tuple<int,std::ranges::range_const_reference_t<decltype(coll)>> elem
+        : coll | std::views::enumerate) {
+  print(std::get<1>(elem));        // coll elements are const
+}
+\end{cpp}
+\end{itemize}
+
+\mySamllsection{enumerate 视图的特殊特征}
+
+enumerate 视图提供自己的迭代器,类别与底层范围相同,但至多为随机访问。
+
+注意,只有当底层范围既是公共范围、又具有大小时,enumerate 视图才是公共范围。
+
+\mySamllsection{enumerate 视图的接口}
+
+表 14.4 列出了 enumerate 视图的 API。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+enumerate\_view v\{\} & 引用默认构造范围的 enumerate\_view \\
+enumerate\_view v\{rg\} & 引用范围 rg 中每个元素的 enumerate\_view \\
+v.begin() & 返回 begin 迭代器 \\
+v.end() & 返回哨兵(end 迭代器) \\
+v.cbegin() & 返回常量 begin 迭代器 \\
+v.cend() & 返回常量哨兵(end 迭代器) \\
+v.empty() & 返回 v 是否为空(范围支持时可用) \\
+if (v) & 若非空则为 true(\inlcpp{empty()} 已定义时可用) \\
+v.size() & 返回元素个数(引用具有大小的范围时可用) \\
+v.front() & 返回第一个元素(前向迭代时可用) \\
+v.back() & 返回最后一个元素(双向且为公共范围时可用) \\
+v[idx] & 返回第 idx 个元素(随机访问时可用) \\
+v.base() & 返回对 v 所引用或持有范围的引用 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 14.4 类 \code{std::ranges::enumerate\_view<>} 的操作
+\end{center}
+
+\mySubsubsection{14.4.2}{as\_const 视图}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{属性} & \textbf{说明} \\
+\midrule
+\endfirsthead
+\endhead
+适配器 & \code{std::views::as\_const()} \\
+类型 & \code{std::ranges::as\_const\_view<>} \\
+内容 & 所有元素为 const \\
+元素类型 & 带 const\_iterator 的底层元素类型 \\
+要求 & 至少为输入范围 \\
+类别 & 与传入范围相同 \\
+是否具有大小 & 作用于具有大小的范围时 \\
+是否为公共范围 & 作用于公共范围时 \\
+是否为借用范围 & 作用于借用范围时 \\
+缓存 & 无 \\
+可否 const 迭代 & 作用于可 const 迭代的范围时 \\
+const 传播 & 元素始终为 const \\
+\bottomrule
+\end{longtable}
+
+as\_const 视图把传入范围的所有元素引用为 const 对象。
+
+其目标是确保元素不会被意外修改,或在元素并非 const 时切换到针对常量的行为。应用 as\_const 视图后,概念 \inlcpp{std::ranges::constant_range} 即得到满足。
+
+下面是一个使用 as\_const 视图的完整示例程序:
+
+\filename{ranges/asconstview.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::vector<int> coll{1, 2, 3, 4, 5, 6, 7, 8};
+  std::println("{}", coll);
+
+  // modify first five values:
+  for (auto& elem : coll | std::views::take(5)) {
+    elem = elem * elem;     // OK
+  }
+  std::println("{}", coll);
+
+  // cannot modify first five values:
+  for (auto& elem : coll | std::views::take(5) | std::views::as_const) {
+    elem = elem * elem;     // ERROR: elem is const
+  }
+  std::println("{}", coll);
+}
+\end{cpp}
+
+程序第一个循环可以编译并修改 \inlcpp{coll} 的元素;第二个循环的函数体无法编译,因为我们试图修改元素 \inlcpp{elem},而由于使用了 as\_const 视图,\inlcpp{elem} 是 const。
+
+每个元素的类型是底层范围元素的 const 引用(本例中是 \inlcpp{const int&})。
+
+as\_const 视图的一个主要动机是引用元素带来的问题:由于视图的引用语义,把对象或元素声明为 const,并不一定意味着被引用元素变为 const。例如:
+
+\begin{cpp}
+// split into sub-views of 2 elements (last may have less):
+const auto cv = coll | std::views::chunk(2); // const not propagated
+for (const auto& sub : cv) {                         // const not propagated
+  modify(sub.front());   // OK compiles and modifies elements of coll
+}
+\end{cpp}
+
+使用 as\_const 视图后,所有被引用元素变为 const:
+
+\begin{cpp}
+// split into sub-views of 2 elements (last may have less):
+const auto cv = coll | std::views::chunk(2); // const not propagated
+for (auto& sub : cv | std::views::as_const) {         // elements are const
+  modify(sub.front());   // ERROR
+}
+\end{cpp}
+
+本书中还有一些 as\_const 视图的其他例子:
+
+\begin{itemize}
+\item
+与 enumerate 视图一起使用时。
+\end{itemize}
+
+注意,C++ 标准库已有一个通用的 \inlcpp{as_const<>()} 函数,它把对象整体变为 const。这意味着两者存在区别:
+
+\begin{cpp}
+std::as_const(rg)              // makes the range const (not necessarily the elements)
+std::views::as_const(rg)       // makes the elements const (not the range)
+\end{cpp}
+
+因此,如果没有完全限定地使用 as\_const,你可能得不到想要的结果:
+
+\begin{cpp}
+std::vector<int> coll{1, 2, 3, 4, 5, 6, 7, 8};
+auto v = coll | std::views::take(1);
+...
+auto cv = as_const(v);       // OOPS: does not make the elements const
+cv.front() += 1000;          // compiles and modifies coll
+std::ranges::constant_range<decltype(cv)> // false
+\end{cpp}
+
+本例中 \inlcpp{as_const(v)} 按 \inlcpp{std::as_const(v)} 编译,只让视图为 const,而不让元素为 const。因此强烈建议做正确的限定:
+
+\begin{cpp}
+std::vector<int> coll{1, 2, 3, 4, 5, 6, 7, 8};
+auto v = coll | std::views::take(1);
+...
+auto cv = std::views::as_const(v);                  // OK
+cv.front() += 1000;                                 // ERROR (good)
+std::ranges::constant_range<decltype(cv)> // true
+\end{cpp}
+
+因此,应当始终限定 \inlcpp{as_const()}。使用管道语法时无法跳过限定。出于这个原因,你可能只在管道语法中使用 as\_const 视图。
+
+\mySamllsection{as\_const 视图的类型}
+
+as\_const 视图也可以、通常也应当用范围适配器创建:
+
+\begin{cpp}
+std::views::as_const(rg)
+rg | std::views::as_const
+\end{cpp}
+
+与视图的惯例一致,as\_const 视图在内部把传入范围保存为视图(借助 \inlcpp{std::views::all()}):
+
+\begin{itemize}
+\item
+对传入的视图直接引用。
+
+\item
+对容器和其他非视图范围,间接引用:左值用 ref\_view,右值用 owning\_view。
+\end{itemize}
+
+如果底层范围已经是常量范围,则该范围直接作为视图使用。
+
+例如:
+
+\begin{cpp}
+std::vector<std::string> vec;
+...
+std::views::as_const(vec)                              // ref view to const vector
+std::views::as_const(std::move(vec))                   // as_const view of owning view to vector
+std::views::as_const(std::views::iota(1,9))            // iota view
+\end{cpp}
+
+视图的类型是 \inlcpp{std::ranges::as_const_view<>},模板形参是底层视图的类型。
+
+也可以不用范围适配器直接初始化 as\_const 视图:
+
+\begin{cpp}
+std::vector<std::string> vec;
+...
+std::ranges::as_const_view v{vec};
+\end{cpp}
+
+as\_const 视图不提供自己的迭代器,只是把底层范围的迭代器作为 const 迭代器给出。因此,底层范围是借用范围时,该视图也是借用范围。
+
+\mySamllsection{as\_const 视图的特殊特征}
+
+as\_const 视图不在成员中保存任何状态。它所做的只是把元素作为 const 或用常量迭代器给出。因此,as\_const 视图:
+
+\begin{itemize}
+\item
+底层范围具有大小时,它也具有大小。
+
+\item
+底层范围是公共范围时,它也是公共范围。
+
+\item
+底层范围是借用范围时,它也是借用范围(即使范围已不存在,迭代器仍可使用)。
+\end{itemize}
+
+\mySamllsection{as\_const 视图的接口}
+
+表 14.5 列出了 as\_const 视图的 API。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+as\_const\_view v\{\} & 引用默认构造范围的 as\_const\_view \\
+as\_const\_view v\{rg\} & 引用范围 rg 中每个元素的 as\_const\_view \\
+v.begin() & 返回 begin 迭代器 \\
+v.end() & 返回哨兵(end 迭代器) \\
+v.cbegin() & 返回常量 begin 迭代器 \\
+v.cend() & 返回常量哨兵(end 迭代器) \\
+v.empty() & 返回 v 是否为空(范围支持时可用) \\
+if (v) & 若非空则为 true(\inlcpp{empty()} 已定义时可用) \\
+v.size() & 返回元素个数(引用具有大小的范围时可用) \\
+v.front() & 返回第一个元素(前向迭代时可用) \\
+v.back() & 返回最后一个元素(双向且为公共范围时可用) \\
+v[idx] & 返回第 idx 个元素(随机访问时可用) \\
+v.base() & 返回对 v 所引用或持有范围的引用 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 14.5 类 \code{std::ranges::as\_const\_view<>} 的操作
+\end{center}
+
+\mySubsubsection{14.4.3}{as\_rvalue 视图}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{属性} & \textbf{说明} \\
+\midrule
+\endfirsthead
+\endhead
+适配器 & \code{std::views::as\_rvalue()} \\
+类型 & \code{std::ranges::as\_rvalue\_view<>} \\
+内容 & 所有元素具有移动语义 \\
+元素类型 & 带 \code{std::move\_iterator<>} 的底层元素类型 \\
+要求 & 至少为输入范围 \\
+类别 & 至多为随机访问范围 \\
+是否具有大小 & 作用于具有大小的范围时 \\
+是否为公共范围 & 作用于公共范围时 \\
+是否为借用范围 & 作用于借用范围时 \\
+缓存 & 无 \\
+可否 const 迭代 & 作用于可 const 迭代的范围时 \\
+const 传播 & 仅作用于右值视图时 \\
+\bottomrule
+\end{longtable}
+
+as\_rvalue 视图以移动语义引用传入范围的所有元素。这通常意味着:复制元素的读访问变成一次移动,元素随之被修改。
+
+当读访问变成写访问时,若干情况会发生变化,必须特别留意。尤其视图库的设计存在一些缺陷,会导致意外行为和严重陷阱:如前所述,代码可能因不明显的原因无法编译,代码可能能运行却具有未定义行为,代码可能不符合预期,代码还可能覆盖其他对象的内存。因此,在未仔细阅读本节之前,不要使用 as\_rvalue 视图。
+
+下面是第一个使用 as\_rvalue 视图的完整示例程序:
+
+\filename{ranges/asrvalueview.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::vector<std::string> coll = {"tic", "tac", "toe", "end"};
+  std::println("coll:     {}\n", coll);
+
+  auto first3cp = std::ranges::to<std::vector>(coll | std::views::take(3));
+  std::println("coll:     {}", coll);
+  std::println("first3cp: {}\n", first3cp);
+
+  auto first3mv = std::ranges::to<std::vector>(coll | std::views::take(3)
+                                                    | std::views::as_rvalue);
+  std::println("coll:     {}", coll);
+  std::println("first3mv: {}\n", first3mv);
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+coll:        ["tic", "tac", "toe", "end"]
+
+coll:     ["tic", "tac", "toe", "end"]
+first3cp: ["tic", "tac", "toe"]
+
+coll:     ["", "", "", "end"]
+first3mv: ["tic", "tac", "toe"]
+\end{shell}
+
+第一次遍历(借助 \inlcpp{std::ranges::to<>()})把 \inlcpp{coll} 中前三个字符串复制到 \inlcpp{first3cp};第二次遍历则把字符串移动到 \inlcpp{first3mv},因为使用了 \inlcpp{std::views::as_rvalue}。
+
+as\_rvalue 视图的一个关键用例,是确保 \inlcpp{std::ranges::to<>()} 不会不必要地复制元素。
+
+\mySamllsection{警惕 as\_rvalue 视图!}
+
+as\_value 视图可能是麻烦的来源。由于它强制使用移动语义,可能出现若干陷阱:
+
+\begin{itemize}
+\item
+必须确保元素只被处理一次。否则,在视图使用过程中,值可能已不复存在。
+
+\item
+读算法变成写算法;在使用(特定)视图时,这类算法适用特殊规则和约束。
+\end{itemize}
+
+不正确使用 as\_rvalue 视图可能导致未定义行为和严重运行期错误。filter 视图惨败就是一个有说服力的例子:说明使用 as\_value 视图的简单代码可能有多么脆弱(尤其是与 filter 视图结合时)。
+
+下面是使用多次遍历视图或算法时可能出现问题的示例:
+
+\filename{ranges/asrvaluemulti.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::vector<std::string> coll{"Rome", "Berlin", "LA", "Kiev", "NY"};
+
+  // copy to sub-sequences of three elements:
+  auto vec1 = coll | std::views::adjacent<3>
+                   | std::ranges::to<std::vector>();
+  std::println("coll: {}", coll);
+  std::println("vec1: {}\n", vec1);
+
+  // move to sub-sequences of three elements:
+  auto vec2 = coll | std::views::adjacent<3>
+                   | std::views::as_rvalue
+                   | std::ranges::to<std::vector>();
+  std::println("coll: {}", coll);
+  std::println("vec2: {}", vec2);
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+coll: ["Rome", "Berlin", "LA", "Kiev", "NY"]
+vec1: [("Rome", "Berlin", "LA"), ("Berlin", "LA", "Kiev"), ("LA", "Kiev", "NY")]
+
+coll: ["", "", "", "", ""]
+vec2: [("Rome", "Berlin", "LA"), ("", "", "Kiev"), ("", "", "NY")]
+\end{shell}
+
+\inlcpp{vec1} 具有正确的子序列;而 \inlcpp{vec2} 是一个容纳所有处理后元素的集合,其元素为空,因为值被移走后又被再次使用。
+
+把 as\_rvalue 视图与 cartesian\_product 视图或 chunk\_by 视图一起使用时,也可能出现类似效果。
+
+最后注意:把 as\_rvalue 视图放在管道中的什么位置,可能有影响、也可能没有影响。切换到移动语义,可能在后续视图中产生影响,也可能直到最终处理值时才产生影响。建议把 as\_rvalue 视图放在一串处理视图的末尾(就在 \inlcpp{to<>()} 之前,或置于末尾)。
+
+\mySamllsection{as\_rvalue 视图的类型}
+
+as\_rvalue 视图也可以、通常也应当用范围适配器创建:
+
+\begin{cpp}
+std::views::as_rvalue(rg)
+rg | std::views::as_rvalue
+\end{cpp}
+
+与视图的惯例一致,as\_rvalue 视图在内部把传入范围保存为视图(借助 \inlcpp{std::views::all()}):
+
+\begin{itemize}
+\item
+对传入的视图直接引用。
+
+\item
+对容器和其他非视图范围,间接引用:左值用 ref\_view,右值用 owning\_view。
+\end{itemize}
+
+如果底层范围已经是右值引用(临时范围,或用 \inlcpp{std::move()} 标记的范围),则该范围直接作为视图使用。
+
+例如:
+
+\begin{cpp}
+std::vector<std::string> vec;
+...
+std::views::as_rvalue(vec)                            // as_rvalue view of ref view to vector
+std::views::as_rvalue(std::move(vec))                 // as_rvalue view of owning view to vector
+std::views::as_rvalue(std::views::iota(1,9))          // iota view
+\end{cpp}
+
+因此,只要传入范围有效,as\_rvalue 视图就有效(除非传入临时容器,此时容器被移入一个 owning 视图)。
+
+视图的类型是 \inlcpp{std::ranges::as_rvalue_view<>},模板形参是底层视图的类型。
+
+也可以不用范围适配器直接初始化 as\_rvalue 视图:
+
+\begin{cpp}
+std::vector<std::string> vec;
+...
+std::ranges::as_rvalue_view v{vec};
+\end{cpp}
+
+as\_rvalue 视图不提供自己的迭代器,只是把底层范围的迭代器作为移动迭代器给出。因此,只有底层范围是借用范围时,该视图才是借用范围。
+
+\mySamllsection{as\_rvalue 视图的元素类型}
+
+每个元素的类型是对底层范围元素的引用,被声明为 const。
+
+\mySamllsection{as\_rvalue 视图的特殊特征}
+
+迭代器至多为随机访问迭代器,因为连续迭代器要求元素访问使用左值引用。因此该视图不能是连续范围,也不提供 \inlcpp{data()} 成员。
+
+\mySamllsection{as\_rvalue 视图的接口}
+
+表 14.6 列出了 as\_rvalue 视图的 API。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+as\_rvalue\_view v\{\} & 引用默认构造范围的 as\_rvalue\_view \\
+as\_rvalue\_view v\{rg\} & 引用范围 rg 中每个元素的 as\_rvalue\_view \\
+v.begin() & 返回 begin 迭代器 \\
+v.end() & 返回哨兵(end 迭代器) \\
+v.cbegin() & 返回常量 begin 迭代器 \\
+v.cend() & 返回常量哨兵(end 迭代器) \\
+v.empty() & 返回 v 是否为空(范围支持时可用) \\
+if (v) & 若非空则为 true(\inlcpp{empty()} 已定义时可用) \\
+v.size() & 返回元素个数(引用具有大小的范围时可用) \\
+v.front() & 返回第一个元素(前向迭代时可用) \\
+v.back() & 返回最后一个元素(双向且为公共范围时可用) \\
+v[idx] & 返回第 idx 个元素(随机访问时可用) \\
+v.base() & 返回对 v 所引用或持有范围的引用 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 14.6 类 \code{std::ranges::as\_rvalue\_view<>} 的操作
+\end{center}

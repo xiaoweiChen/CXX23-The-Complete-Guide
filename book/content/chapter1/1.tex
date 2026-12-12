@@ -1,0 +1,121 @@
+% 原文标题: 1.1 The New "Hello World"
+
+从C++23开始，新的第一个C++程序会是这样:
+
+\filename{lib/hello.cpp}
+
+\begin{cpp}
+import std;	// make all from namespace std available
+
+int main()
+{
+	std::println("Hello, World");	// print out the string with a newline
+}
+\end{cpp}
+
+该程序的输出如下:
+
+\begin{shell}
+Hello, World
+\end{shell}
+
+与传统的C++“Hello, World”程序相比，这个程序包含两处显著的变化:
+
+\begin{itemize}
+\item
+我们没有用 \code{\#include} 包含头文件，而是导入了新的模块 \inlcpp{std}。
+
+\item
+我们没有用I/O流和 \inlcpp{std::cout} 来写输出，而是使用新的标准函数 \inlcpp{std::println()} 输出传入的字符串字面量，并在末尾加上换行符。
+\end{itemize}
+
+这两项技术都会在后面的章节中详细介绍。这里只说明使用它们时一些必要的基本要点。
+
+\mySubsubsection{1.1.1}{使用标准模块std}
+
+C++20引入了一项称为模块(module)的新技术，用于把来自多个文件的代码组合成一个逻辑实体(模块、组件)。与类的情况一样，数据封装有助于清晰地定义模块的API。作为一个附带效果，还可以确保模块代码不必被多次编译，即使它被放在“头文件”中也是如此。
+
+C++23引入了第一个标准模块，它导入C++标准库中所有定义在命名空间 \inlcpp{std} 中的名字和符号。这个模块的名字是 \inlcpp{std}。
+
+模块名用于组织代码，与代码中所使用的名字相互独立。因此，模块 \inlcpp{std} 与命名空间 \inlcpp{std} 是两回事。由于两者并不冲突，用 \inlcpp{std} 作为C++标准库中所有符号(类型、对象、名字)的名字是很自然的选择。
+
+使用模块技术时，一条简单的 \inlcpp{import} 命令就替代了所有必需的 \code{\#include} 指令，使我们能够使用C++标准库中定义在 \inlcpp{std} 中的所有符号(名字、类型、函数、命名空间):
+
+\begin{cpp}
+import std;	// make all from namespace std available
+\end{cpp}
+
+请注意以下几点:
+
+\begin{itemize}
+\item
+\inlcpp{import std;} 使C++标准库中定义或声明在命名空间 \inlcpp{std} 中的所有名字都可用。
+
+\item
+预处理器的特性不可用。例如，\inlcpp{import std} 不会引入 \inlcpp{NULL}。
+
+\item
+全局命名空间中的C标识符同样不可用。你可以使用 \inlcpp{std::size_t} 和 \inlcpp{std::int32_t}，但不加限定的 \inlcpp{size_t} 或 \inlcpp{int32_t} 不行。
+
+\item
+若要用 \inlcpp{assert()} 做运行时断言，仍然需要 \code{\#include <cassert>}，因为该特性使用了预处理器技术。
+\end{itemize}
+
+还要注意，该特性需要编译器的特殊支持。编译器必须预编译整个C++标准库，才能把它作为模块提供。
+
+在实践中，编译器对模块技术的支持仍然不够理想和自然。因此:
+
+本书中我不会使用 \inlcpp{import std;}。
+
+相反，我始终会使用必需的头文件:
+
+\begin{cpp}
+// instead of
+//   import std;
+// I will still use something like:
+#include <iostream>
+#include <print>
+#include <vector>
+#include <ranges>
+
+...
+\end{cpp}
+
+更多细节，参见标准模块 \inlcpp{std} 的相关章节。
+
+\mySubsubsection{1.1.2}{使用std::println()}
+
+C++20为一套格式化输出引入了一个新的库(把任意类型的值转换成字符序列，并可指定字段宽度、填充字符等选项)。
+
+C++23从多个方面扩展了这个库。其中一个扩展是 \inlcpp{std::println()}，它是一个把格式化输出直接写到输出流的函数。
+
+你可以用它输出一个字符串字面量:
+
+\begin{cpp}
+std::println("Hello, World");
+\end{cpp}
+
+另一种方式是传入一个编译期的string view:
+
+\begin{cpp}
+// println() with string_view:
+constexpr std::string_view sv = "hello";
+std::println(sv);
+\end{cpp}
+
+不能把 \inlcpp{std::string} 作为第一个参数传给 \inlcpp{println()}，因为这个参数必须在编译期已知:
+
+\begin{cpp}
+std::string s = "hello";
+std::println(s);	// ERROR
+\end{cpp}
+
+类型为 \inlcpp{std::string} 的字符串以及其他(运行期的)对象，必须作为单独的参数传入，并在格式串中使用占位符 \code{"\{\}"}:
+
+\begin{cpp}
+// println() with string:
+std::string s = "hello";
+std::println("{}", s);	// OK
+\end{cpp}
+
+更多细节，参见格式化输出扩展的相关章节。

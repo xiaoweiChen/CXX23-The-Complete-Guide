@@ -1,0 +1,398 @@
+% 原文标题: 13.2 Consequences of Reference Semantics
+
+视图通常具有引用语义。唯一的例外是:视图自行生成值,或者由于用临时集合初始化而持有一个集合的所有权。
+
+\mySubsubsection{13.2.1}{基本生命周期问题}
+
+如果你修改了视图所引用的范围,视图就会受到影响:
+
+\begin{itemize}
+\item
+要么视图的值会相应改变。
+
+\item
+要么视图不再可用(除非重新初始化)。
+\end{itemize}
+
+下面是一个简单的例子:
+
+\filename{ranges/viewrefsem.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <ranges>
+#include <algorithm>
+
+int main()
+{
+  std::vector coll{1, 2, 3, 4, 5, 6, 7, 8};
+  std::println("coll:      {}", coll);
+
+  // print every second element (view referring to coll as whole):
+  auto every2nd = coll | std::views::stride(2);
+  std::println("every 2nd: {}", every2nd);
+
+  // print all elements before 5 (view holding iterators to coll):
+  std::ranges::subrange sub{coll.begin(), std::ranges::find(coll, 5)};
+  std::println("before 5: {}\n", sub);
+
+  coll.push_back(42);            // NOTE: invalidates sub (because reallocation invalidates iterators)
+
+  std::println("coll:      {}", coll);                       // OK
+  std::println("every 2nd: {}", every2nd);                   // OK
+  std::println("before 5: {}\n", sub);                       // ERROR: undefined behavior
+}
+\end{cpp}
+
+程序可能有如下输出:
+
+\begin{shell}
+coll:      [1, 2, 3, 4, 5, 6, 7, 8]
+every 2nd: [1, 3, 5, 7]
+before 5: [1, 2, 3, 4]
+
+coll:      [1, 2, 3, 4, 5, 6, 7, 8, 42]
+every 2nd: [1, 3, 5, 7, 42]
+before 5: [792342892, 0, 676897763, -1622166957]
+\end{shell}
+
+由于视图 \inlcpp{every2nd} 整体引用 \inlcpp{coll},只要 \inlcpp{coll} 仍然存活,在任何修改之后它都还可以使用。
+
+然而,当向向量插入新元素时,子范围视图 \inlcpp{sub} 就失效了:视图内部保存的是迭代器,而 \inlcpp{push_back()} 导致集合分配新内存后,这些迭代器就失效了。因此,在修改之后继续使用 \inlcpp{sub} 会得到未定义行为。
+
+作为第一条经验法则,应当临时(ad hoc)使用视图:在真正使用它的那一刻才把它作用于底层范围。本例中,在使用子范围的那一刻直接初始化它即可正常工作:
+
+\begin{cpp}
+std::println("{}", std::ranges::subrange{coll.begin(),                                  // OK
+                                                      std::ranges::find(coll, 5)});
+\end{cpp}
+
+\mySubsubsection{13.2.2}{指向临时范围的视图}
+
+假设有如下代码:
+
+\begin{cpp}
+auto v = getColl() | std::views::take(5);              // init view on a temporary collection
+...
+for (const auto& elem : v) {                           // use the view
+  std::cout << "- " << elem << '\n';
+}
+\end{cpp}
+
+这看起来像是麻烦的来源:按规则,\inlcpp{getColl()} 返回的临时集合会在这条初始化语句结束时被销毁。由于 \inlcpp{v} 引用这个临时集合,似乎使用 \inlcpp{v} 都会是运行期错误。
+
+然而,这段代码可以正常工作。当初始化时引用一个临时范围时,该范围会被移动到视图内部。事实上,take 视图随后在内部持有一个 owning 视图,后者又在内部持有被移动过来的集合。
+
+相应地,下面的语句
+
+\begin{cpp}
+auto v = getColl() | std::views::drop(1) | std::views::take(3);
+\end{cpp}
+
+会初始化一个 take 视图,它持有一个 drop 视图成员,后者又持有一个 owning 视图成员,该 owning 视图持有一个用 \inlcpp{getColl()} 返回的临时集合移动初始化得到的集合。
+
+视图初始化的确切规则如下:
+
+\begin{itemize}
+\item
+用一个尚非视图的具名范围(左值)初始化的视图,内部保存一个 ref 视图,引用传入的范围。
+
+\item
+用一个尚非视图的临时范围(右值)初始化的视图,内部保存一个 owning 视图,后者持有一个用传入范围移动初始化的范围成员。
+
+\item
+用一个视图初始化的视图,内部保存一个用传入视图复制或移动初始化的成员。
+\end{itemize}
+
+为说明这些规则的效果,考虑下面的代码:
+
+\begin{cpp}
+std::vector<int> coll{47, 11, 0, 8, 15, 1};
+
+auto v1 = coll | std::views::drop(2);                 // all but the first two elements of coll
+
+auto v2 = v1 | std::views::take(3);                   // third to fifth element of coll
+
+auto getRg = [] {
+  return std::vector{4, 11, 7, 0};
+};
+
+auto v3 = getRg() | std::views::drop(2);              // all but the first two elements of the returned range
+\end{cpp}
+
+\begin{center}
+\includegraphics[width=0.8\textwidth]{book/content/chapter13/images/embedded_p161_7.png}\\
+图 13.1 视图管道的内部布局
+\end{center}
+
+在所有情况下,\inlcpp{std::views::drop()} 或 \inlcpp{std::views::take()} 都创建一个遍历传入集合中各个值的新视图。不过,得到的类型和确切行为如图 13.1 所示有所不同:
+
+\begin{itemize}
+\item
+\inlcpp{v1} 是一个 \inlcpp{drop_view<ref_view<vector<int>>>}。因为我们把容器 \inlcpp{coll} 作为左值(具名对象)传入,drop 视图遍历一个引用该容器的 ref 视图。
+
+\item
+\inlcpp{v2} 是一个 \inlcpp{take_view<drop_view<ref_view<vector<int>>>>}。因为我们用 \inlcpp{v1} 初始化 \inlcpp{v2},而 \inlcpp{v1} 本身是一个视图,所以 \inlcpp{v1} 被复制到新的 take 视图中。最终效果是:得到一个 take 视图,叠在一个 drop 视图之上,后者又叠在一个同样引用 \inlcpp{coll} 中元素的 ref 视图之上。
+
+\item
+\inlcpp{v3} 是一个 \inlcpp{drop_view<owning_view<vector<int>>>}。因为我们把 \inlcpp{coll} 作为右值(临时对象或用 \inlcpp{std::move()} 标记的对象)传入,drop 视图遍历一个 owning 视图,后者持有自己的向量,该向量用传入的临时集合移动初始化。
+\end{itemize}
+
+下面的程序借助一个可追踪集合,演示管道初始化过程中的所有移动(见 \code{ranges/tracedcoll.hpp}):
+
+\filename{ranges/owningview.cpp}
+
+\begin{cpp}
+#include <print>
+#include <ranges>
+#include "tracedcoll.hpp"
+
+auto getColl()
+{
+  return TracedColl<std::string>{"One", "Two", "Three"};
+}
+
+int main()
+{
+  // move elements of returned temporary collection into a view
+  // that refers to the second to fourth element:
+  auto v = getColl() | std::views::drop(1) | std::views::take(3);
+
+  println("\nv: {}\n", v);
+
+  // elements of the moved temporary collection will be destroyed here
+}
+\end{cpp}
+
+程序的输出如下:
+
+\begin{shell}
+** CONSTRUCT ["One", "Two", "Three"]
+** MOVE-CONSTRUCT ["One", "Two", "Three"]
+** MOVE-CONSTRUCT ["One", "Two", "Three"]
+** DESTRUCT []
+** MOVE-CONSTRUCT ["One", "Two", "Three"]
+** MOVE-CONSTRUCT ["One", "Two", "Three"]
+** DESTRUCT []
+** DESTRUCT []
+** DESTRUCT []
+
+v: ["Two", "Three"]
+
+** DESTRUCT ["One", "Two", "Three"]
+\end{shell}
+
+行为如下:
+
+\begin{itemize}
+\item
+\inlcpp{getColl()} 首先创建临时集合(CONSTRUCT 行)。
+
+\item
+随后这个临时集合被移动几次到其他临时集合:从 \inlcpp{getColl()} 返回时、移入 drop 视图时、移入 take 视图时(MOVE-CONSTRUCT 行)。
+
+\item
+在 \inlcpp{v} 初始化期间以及结束时,除 take 视图中的那个集合外,所有临时集合都被销毁(打印 \inlcpp{v} 之前的 DESTRUCT 行)。
+
+\item
+使用完 \inlcpp{v} 后,\inlcpp{main()} 结束时销毁 take 视图中的视图(最后一条 DESTRUCT 行)。
+\end{itemize}
+
+注意,所有这些移动通常都会被优化掉(在没有与之关联的输出时)。
+
+\mySamllsection{使用 owning 视图}
+
+owning 视图比较特殊,会导致不同的行为:
+
+\begin{itemize}
+\item
+不能复制 owning 视图,只能移动它们。复制被禁用,因为复制所有持有元素将是开销很大的操作。
+
+\item
+owning 视图确实会把 const 性传播给其元素。这与其他视图不同:作为引用语义的一部分,其他视图不会把 const 性传播给元素。
+\end{itemize}
+
+因此,不能把管道初始化到一个持有范围的视图上,只能把一个 owning 视图移动到另一个视图:
+
+\begin{cpp}
+std::vector<int> coll{47, 11, 0, 8, 15, 1};
+
+auto v = coll | std::views::drop(2) | std::views::take(3);
+...
+auto v4 = v | std::views::take(2);              // ERROR: copying owning view
+auto v5 = std::move(v) | std::views::take(2);   // OK
+\end{cpp}
+
+注意,owning 视图是在 C++20 刚发布后作为一项“缺陷修复”引入的,并未记录在官方 C++20 标准文档中。
+
+\mySubsubsection{13.2.3}{元素具有引用语义的视图}
+
+当视图的元素是元组或子视图时,必须格外小心。使用或复制这些元素可能导致意外的生命周期问题,因为元组和子视图通常引用底层范围的元素。
+
+例如,考虑下面的代码:
+
+\filename{ranges/viewrefelems.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <ranges>
+
+auto getColl()
+{
+  return std::vector{10, 20, 30};
+}
+
+int main()
+{
+  auto coll = getColl();
+  std::println("coll: {}", coll);                               // OK
+  auto collFront = getColl().front();
+  std::println("       front: {}", collFront);                  // OK
+
+  auto ecoll = std::views::enumerate(getColl());
+  std::println("ecoll: {}", ecoll);                // OK
+  auto ecollFront = std::views::enumerate(getColl()).front();
+  std::println("       front: {}", ecollFront);    // Undefined Behavior
+}
+\end{cpp}
+
+一种可能的输出如下:
+
+\begin{shell}
+coll:  [10, 20, 30]
+       front: 10
+ecoll: [(0, 10), (1, 20), (2, 30)]
+       front: (0, 57856)
+\end{shell}
+
+最后一行的输出具有未定义行为。它可能按预期工作,也可能(如本例)打印错误的值,或者导致程序异常终止。
+
+未定义行为的原因是:枚举后的集合包含 \inlcpp{std::tuple<>} 元素,这些元素引用底层集合的元素。然而,在 \inlcpp{ecollFront} 初始化结束时,\inlcpp{getColl()} 返回的临时集合被销毁,于是元组引用的是已经不存在的元素。这些值可能还在,所以代码可能正常工作;但也可能访问到被其他对象占用的内存,或因内存已不可再用而得到运行期错误。
+
+所有通过元组或子视图引用底层范围元素的视图,都可能出现这类问题。表 13.1 列出了这些视图。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.30\textwidth}>{\raggedright\arraybackslash}p{0.46\textwidth}>{\raggedright\arraybackslash}p{0.18\textwidth}}
+\toprule
+\textbf{视图} & \textbf{效果} & \textbf{版本} \\
+\midrule
+\endfirsthead
+\endhead
+enumerate & 所有元素及其下标的元组 & C++23 \\
+adjacent & 所有 num 个元素子序列的元组 & C++23 \\
+zip & 多个范围对应元素的元组 & C++23 \\
+cartesian\_product & 多个范围元素所有排列的元组 & C++23 \\
+chunk & num 个连续元素的子视图 & C++23 \\
+chunk\_by & 具有相同特征的连续元素的子视图 & C++23 \\
+split & 按指定值拆分后元素的子视图 & C++20 \\
+lazy\_split & 同样适用,且可用于输入范围和常量范围 & C++20 \\
+slide & 所有 num 个元素子序列的子视图 & C++23 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 13.1 元素具有引用语义的视图
+\end{center}
+
+注意,对这些视图而言,把元素声明为 const 可能并不如预期那样生效:你仍然可以修改元素的值。
+
+\mySamllsection{std::ranges::to<>() 的引用语义}
+
+使用新的辅助函数 \inlcpp{std::ranges::to<>()} 时,也可能出现类似问题。
+
+考虑下面的示例:
+
+\filename{ranges/splitfatal.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <ranges>
+
+std::vector<std::string> getColl()
+{
+  return {"tic", "tac", "toe"};
+}
+
+int main()
+{
+  std::string sep{"tac"};
+  std::println("{}", getColl() | std::views::split(sep));                // OK
+
+  auto vec = getColl() | std::views::split(sep)                         // FATAL ERROR
+                       | std::ranges::to<std::vector>();
+  std::println("{}", vec);
+}
+\end{cpp}
+
+程序应当用字符串 "tac" 作为分隔符拆分临时向量,得到如下输出:
+
+\begin{shell}
+[["tic"], ["toe"]]
+\end{shell}
+
+然而,根据平台不同,输出可能是:
+
+\begin{shell}
+[[""], [""]]
+\end{shell}
+
+或者:
+
+\begin{shell}
+[["˜O\x{fb}\u{5}\u{0}\u{0}\u{0}\x{8c} ... "], ["toe"]]
+\end{shell}
+
+甚至程序可能直接异常终止。
+
+原因同样是:split 视图创建了若干子视图,它们引用返回的临时集合中的元素。初始化向量时,我们复制这些子视图,而它们仍引用临时集合的元素。但在语句结束时,返回的临时集合被销毁。于是向量中保存的子视图引用的是临时集合中已被销毁的元素。
+
+要避免这个问题,必须以一种使其初始化出的元素不具有引用语义的方式使用 \inlcpp{to<>()}。最简单的做法是指定完整的向量类型。例如:
+
+\begin{cpp}
+// OK: sub-views converted to sub-vectors:
+auto vec = getColl() | std::views::slide(2)
+                     | std::ranges::to<std::vector<std::vector<std::string>>>();
+\end{cpp}
+
+此时,得到的向量按值保存子向量,而不是保存引用外部字符串的子视图。
+
+对于元素是引用元素的元组的视图,也会有这类问题。不过,\inlcpp{to<>()} 的简单使用本身不成问题,因为容器的初始化(使用其 \inlcpp{from_range} 构造函数)会把元素转换为其 \inlcpp{std::ranges::range_value_type}:对元组而言这是完整的值类型(对视图而言则是引用类型)。但是,间接使用这些元素仍可能导致前面描述的问题。\footnote{感谢 Hewill Kang 指出这一点。}例如:
+
+\filename{ranges/adjacentfatal.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <ranges>
+
+std::vector<std::string> getColl()
+{
+  return {"tic", "tac", "toe"};
+}
+
+int main()
+{
+  std::println("{}", getColl());                                      // OK
+
+  auto vec = getColl() | std::views::adjacent<2>          // FATAL ERROR
+                       | std::views::transform(std::identity{})
+                       | std::ranges::to<std::vector>();
+  std::println("{}", vec);
+}
+\end{cpp}
+
+这里,对被引用的元素执行转换会保留引用,而被引用的值已经不复存在。同样,后果可能是程序输出错误:
+
+\begin{shell}
+["tic", "tac", "toe"]
+[("", ""), ("", "")]
+\end{shell}
+
+或者程序甚至可能异常终止。
+
+要解决这个问题,同样需要完整指定向量的类型。
+

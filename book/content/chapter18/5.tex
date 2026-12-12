@@ -1,0 +1,269 @@
+% 原文标题: 18.5 Class Template std::generator<> in Detail
+
+本节详细记录类模板 \inlcpp{std::generator<>} 及其关联子类型。
+
+\mySubsubsection{18.5.1}{std::generator<> 的类定义}
+
+类模板 \inlcpp{std::generator<>} 在头文件 \inlcpp{<generator>} 中定义如下:
+
+\begin{cpp}
+namespace std {
+  template<typename RefT, typename ValT = void, typename AllocT = void>
+  class generator
+    : public ranges::view_interface<generator<RefT, ValT, AllocT>> {
+    ...
+  };
+
+  namespace pmr {
+    template<typename RefT, typename ValT = void>
+    using generator = std::generator<RefT, ValT, polymorphic_allocator<>>;
+  }
+}
+\end{cpp}
+
+模板参数稍后解释。
+
+类定义相当小巧,只提供表 18.2 中列出的成员。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{成员} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{yielded} & 作为引用类型的已产出值类型 \\
+\code{promise\_type} & 内部 promise 类型,包含所有协程接口配置 \\
+\code{gen g\{coro\}} & 用协程 coro 初始化生成器 g \\
+\code{gen g\{gTmp\}} & 用右值 gTmp 移动构造生成器 g \\
+\code{g = gTmp} & 移动赋值右值 gTmp \\
+\code{destructor} & 销毁生成器、子协程及相关联的协程状态 \\
+\code{g.begin()} & 恢复(启动)协程并返回一个迭代器 \\
+\code{g.end()} & 返回用于判断末尾的哨兵(类型 \code{std::default\_sentinel}) \\
+\code{g.cbegin()} & 恢复(启动)协程并返回 const 迭代器 \\
+\code{g.cend()} & 返回用于判断末尾的 const 哨兵(类型 \code{std::default\_sentinel}) \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 18.2 std::generator<> 的成员
+\end{center}
+
+首先注意,有若干操作是缺失的:
+
+\begin{itemize}
+\item
+没有默认构造函数。
+
+\item
+没有拷贝构造函数(生成器只能被移动)。
+
+\item
+未定义 \inlcpp{empty()} 或 \inlcpp{size()} 成员。
+
+\item
+未定义迭代器类型成员 \inlcpp{iterator}(尽管 \inlcpp{begin()} 会产出一个迭代器)。
+\end{itemize}
+
+\inlcpp{std::generator<>} 对象是输入范围。这意味着你只能对产出的值迭代一次。调用 \inlcpp{begin()} 或 \inlcpp{cbegin()} 两次或更多次会导致未定义行为。
+
+成员 \inlcpp{yielded} 始终是引用类型。如果把一个纯值类型定义为 \inlcpp{RefT},它将是该类型的 \inlcpp{const&}。
+
+\mySubsubsection{18.5.2}{std::generator<> 迭代器的定义}
+
+虽然 \inlcpp{std::generator<>} 没有子类型迭代器,但它提供了迭代器,以提供访问已产出值和恢复协程的能力。这些迭代器提供表 18.3 中列出的成员。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{成员} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{value\_type} & 已产出值的类型 \\
+\code{difference\_type} & \code{std::ptrdiff\_t} \\
+\code{itor pos\{posTmp\}} & 用右值 posTmp 移动构造迭代器 pos \\
+\code{pos = posTmp} & 移动赋值右值 posTmp \\
+\code{*pos} & 产出来自 \code{co\_yield} 的最新值 \\
+\code{++pos} & 恢复协程运行直到 \code{co\_yield} 或其末尾(返回对迭代器的引用) \\
+\code{pos++} & 恢复协程运行直到 \code{co\_yield} 或其末尾(返回 void) \\
+\code{pos == end} & 返回底层协程是否已结束 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 18.3 std::generator<> 迭代器的成员
+\end{center}
+
+同样,注意有若干操作是缺失的:
+
+\begin{itemize}
+\item
+没有定义通常的 \inlcpp{operator->}。
+
+\item
+没有定义 \inlcpp{operator--}、\inlcpp{+=}、\inlcpp{-} 或 \inlcpp{[]}。
+
+\item
+没有默认构造函数。
+
+\item
+没有拷贝构造函数(生成器迭代器只能被移动)。
+
+\item
+没有定义引用类型成员 \inlcpp{reference}。
+\end{itemize}
+
+\inlcpp{std::generator<>} 的迭代器是输入迭代器。这意味着你只能对产出的值迭代一次;如果能编译通过,尝试其他方式会导致未定义行为。
+
+注意,所有操作只有在针对一个已存在但被挂起的协程调用时才是良定义的。在协程运行期间(在另一个线程中)调用它们会导致未定义行为。
+
+\mySubsubsection{18.5.3}{产出引用与代理类型}
+
+类模板 \inlcpp{std::generator<>} 有两个模板参数,用于定义生成值的确切类型:
+
+\begin{cpp}
+namespace std {
+  template<typename RefT, typename ValT = void, typename AllocT = void>
+  class generator;
+}
+\end{cpp}
+
+借助这些参数,你可以把值作为非 const 引用产出,并处理代理类型。前两个模板参数的确切含义如下:
+
+\begin{itemize}
+\item
+第一个模板参数 \inlcpp{RefT} 即所谓引用类型。其用途是引用已产出的值,以便你访问它们(原则上可读可写)。作为一条特殊规则,如果这里只传入一个普通类型 \inlcpp{T} 而不传入第二个类型,引用类型将变为 \inlcpp{T&&}。该类型不能是 \inlcpp{void}。
+
+\item
+第二个模板参数 \inlcpp{ValT} 即所谓值类型。通常在你请求真实的已产出值以便进一步处理时使用。该类型必须指定为普通类型;这里不允许出现 \inlcpp{const} 或引用。
+\end{itemize}
+
+声明这些参数的确切后果有些微妙。表 18.4 概览了各种效果(传入的是已产出值的原样还是副本,以及是否允许修改)。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.34\textwidth}>{\raggedright\arraybackslash}p{0.18\textwidth}>{\raggedright\arraybackslash}p{0.13\textwidth}>{\raggedright\arraybackslash}p{0.13\textwidth}>{\raggedright\arraybackslash}p{0.14\textwidth}}
+\toprule
+\textbf{声明} & \textbf{*pos 产出} & \textbf{左值作为} & \textbf{右值作为} & \textbf{修改} \\
+\midrule
+\endfirsthead
+\endhead
+\code{std::generator<MyT>} & \code{MyT\&\&} & 副本 & 原样 & 右值可修改 \\
+\code{std::generator<MyT\&\&>} & \code{MyT\&\&} & 副本 & 原样 & 右值可修改 \\
+\code{std::generator<MyT\&\&, MyT>} & \code{MyT\&\&} & 副本 & 原样 & 右值可修改 \\
+\code{std::generator<const MyT>} & \code{const MyT\&\&} & 副本 & 原样 & 禁止 \\
+\code{std::generator<const MyT\&>} & \code{const MyT\&} & 原样 & 原样 & 禁止 \\
+\code{std::generator<MyT\&>} & \code{MyT\&} & 原样 & 出错 & 可修改 \\
+\code{std::generator<MyT, MyT>} & \code{MyT\&\&} & 副本 & 副本 & 局部修改 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 18.4 std::generator<> 模板参数
+\end{center}
+
+前三种声明彼此等价。可以看到,左值被复制到协程接口,而右值“甚至不被移动”。
+
+有点出人意料的是,像临时对象这样的已产出右值竟然可以被修改,甚至在被恢复的协程内部也能看到这一点。这只是移动语义的后果,因为当你传入一个用 \inlcpp{std::move()} 标记的对象时,就表示你不再需要该值。
+
+声明 const 引用类型意味着任何修改已产出值的尝试都被禁止。使用由 \inlcpp{cbegin()} 生成的 const 迭代器可以达到同样效果。
+
+把引用类型声明为非 const 左值引用,有一个有趣的效果:你可以产出用于修改的左值,这些修改在协程恢复时可见。通过这种方式,协程的调用方可以把值交回给协程。
+
+\mySamllsection{产出供修改的值}
+
+作为把引用类型声明为非 const 左值引用、从而允许协程调用方在恢复时交回值的示例,考虑下面的程序:
+
+\filename{coro/genmod.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <generator>
+
+std::generator<int&> genMod(auto& coll)
+{
+  for (int& elem : coll) {
+    std::println("\tSUSPEND with {}", elem);
+    co_yield elem;
+    std::println("\t RESUME with {}", elem);
+  }
+}
+
+int main()
+{
+  std::vector<int> vec{0, 8, 15};
+  std::println("vec: {}", vec);
+
+  for (auto& val : genMod(vec)) {
+    std::println(" main(): MODIFY {}", val);
+    ++val;
+  }
+  std::println("vec: {}", vec);
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+vec: [0, 8, 15]
+       SUSPEND with 0
+ main(): MODIFY 0
+        RESUME with 1
+       SUSPEND with 8
+ main(): MODIFY 8
+        RESUME with 9
+       SUSPEND with 15
+ main(): MODIFY 15
+        RESUME with 16
+vec: [1, 9, 16]
+\end{shell}
+
+\mySamllsection{处理代理类型}
+
+\inlcpp{std::generator<>} 的模板参数也允许程序员处理代理类型或特殊引用类型。
+
+考虑下面的示例:
+
+\filename{coro/genstringview.cpp}
+
+\begin{cpp}
+#include <string>
+#include <string_view>
+#include <print>
+#include <vector>
+#include <generator>
+
+std::generator<std::string_view, std::string> genStringViews(auto& coll)
+{
+  for (std::string_view sv : coll) {
+    co_yield sv;
+  }
+}
+
+int main()
+{
+  std::vector<std::string> vec{"tic", "tac", "toe"};
+
+  for (auto&& s : genStringViews(vec)) {
+    static_assert(std::same_as<decltype(s), std::string_view&&>);
+    std::println(" main(): s: {}", s);
+  }
+}
+\end{cpp}
+
+这里,我们通过字符串视图生成对 \inlcpp{std::vector<std::string>} 元素的访问。借助
+
+\begin{cpp}
+std::generator<std::string_view, std::string>
+\end{cpp}
+
+以下静态断言得到满足:
+
+\begin{itemize}
+\item
+生成器的类型成员 \inlcpp{yielded} 是 \inlcpp{const\ std::string_view&}(因为作为 \inlcpp{RefT} 传入的是普通类型,所以是 \inlcpp{const&})。
+
+\item
+对生成器迭代器调用 \inlcpp{*} 产出指定的引用类型 \inlcpp{std::string_view}。
+
+\item
+生成器迭代器的类型成员 \inlcpp{value_type} 类型为 \inlcpp{std::string}(第二个模板参数的类型)。
+\end{itemize}

@@ -1,0 +1,148 @@
+% 原文标题: 15.5 Enable Views for Pipelines
+
+创建新视图时,需要实现两部分:
+
+\begin{itemize}
+\item
+视图类型本身
+\item
+让该视图类型可在管道中使用的代码
+\end{itemize}
+
+对于后者,C++23 提供了新的支持。
+
+\mySubsubsection{15.5.1}{std::ranges::range\_adaptor\_closure<>()}
+
+定义新视图类型相当简单:
+
+\begin{itemize}
+\item
+需要提供成员函数 \inlcpp{begin()} 和 \inlcpp{end()} 以遍历元素。
+
+\item
+通过继承 \inlcpp{std::ranges::view_interface<>},视图的其他标准成员函数会自动生成(前提是满足这些成员函数的要求)。
+\end{itemize}
+
+最简单的示例是一个不做任何特殊处理的新视图类型:
+
+\filename{ranges/processview0.hpp}
+
+\begin{cpp}
+#include <utility>
+#include <ranges>
+
+// 用于处理所有元素的新视图类型:
+template<std::ranges::input_range InnerRgT>
+struct ProcessView : std::ranges::view_interface<ProcessView<InnerRgT>>
+{
+ private:
+  InnerRgT innerRange; // 视图、指向范围的 ref_view,或指向范围的 owning 视图
+ public:
+  template<std::ranges::range RgT>
+  ProcessView(RgT&& rg)
+   : innerRange(std::forward<RgT>(rg)) {
+  }
+  auto begin() { return std::ranges::begin(innerRange); }
+  auto end() { return std::ranges::end(innerRange); }
+};
+
+// 用于处理左值和右值的推导指南:
+template<std::ranges::range RgT>
+ProcessView(RgT&& rg) -> ProcessView<std::ranges::views::all_t<RgT>>;
+\end{cpp}
+
+注意,这个示例涉及两个泛型类型:
+
+\begin{itemize}
+\item
+类型 \inlcpp{RgT} 是被该视图包装的范围的类型。
+
+\item
+类型 \inlcpp{InnerRgT} 是视图内部用于包装传入范围的类型。
+\end{itemize}
+
+原则上,我们用传入范围的类型来初始化内部范围类型。但需要处理三种特殊情形,并据此初始化不同的对象:
+
+\begin{itemize}
+\item
+作为底层范围传入的可能是临时对象(右值)。这种情况下,应把范围移动进视图。在范围库中,这通过用传入范围初始化一个 owning\_view 来处理。
+
+\item
+作为底层范围传入的可能是左值(具名对象,意味着初始化之后该对象仍然存在)。在范围库中,这通过用传入范围初始化一个 ref\_view 来处理。
+
+\item
+传入的可能已经是一个视图。这种情况下,只需把视图复制到成员中。在范围库中,这通过用传入视图初始化 \inlcpp{innerRange} 来处理。
+\end{itemize}
+
+所有这些都由范围适配器 \inlcpp{std::views::all()} 及其类型 \inlcpp{std::views::all_t<>} 处理。只需为视图指定一个推导指南,把传入范围类型转换为 \inlcpp{all_t<>}:
+
+\begin{cpp}
+template<std::ranges::range RgT>
+ProcessView(RgT&& rg) -> ProcessView<std::ranges::views::all_t<RgT>>;
+\end{cpp}
+
+上面的代码足以创建一个包装不同范围的视图,甚至可以用于管道开头。
+
+\filename{ranges/processview0.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <set>
+#include "processview0.hpp"
+
+int main()
+{
+  std::vector vec{0, 8, 15, 11};
+  std::println("{}", vec);
+
+  std::println("{}", ProcessView{vec});
+  std::println("{}", ProcessView{vec} | std::views::drop(1));
+
+  std::println("{}", ProcessView{std::set{"tic", "tac", "toe"}});
+}
+\end{cpp}
+
+然而,你还不能在管道内部使用该视图:
+
+\begin{cpp}
+std::println("{}", vec | ProcessView);                   // ERROR
+std::println("{}", vec | ProcessView{});                 // ERROR
+\end{cpp}
+
+为支持定义可在管道内部使用的用户自定义视图,C++23 提供了类型 \inlcpp{std::ranges::range_adaptor_closure<>}。只需继承该类型并相应地实现 \inlcpp{operator()}。在我们的示例中,写法如下(完整声明见 \code{ranges/processview1.hpp}):
+
+\begin{cpp}
+struct ProcessViewFO : std::ranges::range_adaptor_closure<ProcessViewFO>
+{
+  template<std::ranges::input_range Rng>
+  constexpr auto operator() (Rng&& rng) const {
+    return ProcessView(std::forward<Rng>(rng));
+  }
+};
+
+constexpr ProcessViewFO process{};         // 用于:rg | process | ...
+\end{cpp}
+
+现在就可以这样使用了(完整程序见 \code{ranges/processview1.cpp}):
+
+\begin{cpp}
+std::vector vec{0, 8, 15, 11};
+
+std::println("{}", vec | process);                                        // OK
+std::println("{}", vec | process | std::views::drop(1));                  // OK
+std::println("{}", vec | std::views::drop(1) | process);                  // OK
+std::println("{}", std::set{"tic", "tac", "toe"} | process);              // OK
+\end{cpp}
+
+当然,定义新视图还需要额外工作。根据视图所做的事情,可能还需要:
+
+\begin{itemize}
+\item
+在 \inlcpp{begin()} 中实现一些初始逻辑(例如跳过元素,或在内部初始化某个特定视图/管道)。
+
+\item
+提供自己的迭代器类型,以跳过某些元素或影响对值的处理。
+\end{itemize}
+
+关于类型 \inlcpp{std::ranges::range_adaptor_closure<>} 的另一个使用示例,可参见用户自定义范围格式化器的定义。

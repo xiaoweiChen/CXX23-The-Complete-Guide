@@ -1,0 +1,67 @@
+% 原文标题: 2.1 A First Example Using the Standard Module std
+
+考虑下面这个小程序，它按传统方式使用了C++标准库的几个特性:
+
+\filename{lib/includes.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <string>
+#include <map>
+#include <ranges>
+#include <chrono>
+
+int main()
+{
+	std::map<std::string, std::chrono::system_clock::time_point> dates;
+
+	dates["now"] = std::chrono::system_clock::now();
+
+	for (const auto& [key, val] : dates | std::views::take(5)) {
+		std::cout << key << ": " << val << '\n';
+	}
+}
+\end{cpp}
+
+对于这里用到的C++标准库的各个部分，我们必须 \code{\#include} 相应的头文件:
+
+\begin{cpp}
+#include <iostream>	// for std::cout
+#include <string>	// for std::string
+#include <map>		// for std::map
+#include <ranges>	// for std::views::take()
+#include <chrono>	// for std::chrono features
+\end{cpp}
+
+从C++23开始，可以把整个程序实现如下:
+
+\filename{lib/import.cpp}
+
+\begin{cpp}
+import std;	// make the whole C++ standard library available
+
+int main()
+{
+	std::map<std::string, std::chrono::system_clock::time_point> dates;
+
+	dates["now"] = std::chrono::system_clock::now();
+
+	for (const auto& [key, val] : dates | std::views::take(5)) {
+		std::cout << key << ": " << val << '\n';
+	}
+}
+\end{cpp}
+
+通过调用
+
+\begin{cpp}
+import std;
+\end{cpp}
+
+就导入了整个C++标准库对应的模块，因此 \inlcpp{std} 中的所有名字和符号都可用。
+
+这样做的好处不仅是少写代码。模块技术还会预编译模块，因此使用 \inlcpp{import} 而不使用若干 \code{\#include} 的代码应当能节省编译时间。此外，你的代码不会被传统头文件中的任何预处理器宏污染。
+
+注意，模块名用于组织代码，对适用于代码的规则没有影响。模块不会引入或打开命名空间。无论你是 \code{\#include} 一个头文件还是导入一个标准模块，都不会改变你必须实现程序代码的方式。
+
+因此，模块名也不会与符号名冲突。从技术角度看，模块 \inlcpp{std} 与命名空间 \inlcpp{std} 毫无关系。当然，两者都用 \inlcpp{std} 是有意义的，这样可以表达模块 \inlcpp{std} 覆盖了整个命名空间 \inlcpp{std}。

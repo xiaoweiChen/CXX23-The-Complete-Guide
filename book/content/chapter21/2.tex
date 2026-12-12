@@ -1,0 +1,243 @@
+% 原文标题: 21.2 First Examples of Using Flat Containers
+
+先看一些使用扁平容器的示例。
+
+\mySubsubsection{21.2.1}{使用 \inlcpp{std::flat_set} 的示例}
+
+第一个示例使用扁平集合容器 \inlcpp{std::flat_set}:
+
+\filename{flat/flatset1.cpp}
+
+\begin{cpp}
+#include <print>
+#include <flat_set>
+
+int main()
+{
+  std::flat_set coll{3, 5, 8, 9, 11, 13, 17};                // 初始化不含重复元素的扁平集合
+  std::println("coll: {}", coll);
+
+    coll.insert(15);                                         // 插入一个元素(若尚未存在)
+    coll.insert(99);                                          // 插入一个元素(若尚未存在)
+    coll.insert(99);                                          // 除非使用扁平多重集合,否则无效
+    std::println("coll: {}", coll);
+
+    coll.insert({0, 8, 23});                                 // 插入多个元素(尚未存在的)
+    std::println("coll: {}", coll);
+
+    auto pos5 = coll.find(5);                                // 快速查找
+    auto pos23 = coll.find(23);                                  // 快速查找
+    for (auto pos = pos5; pos != pos23; ++pos) {                 // 从 5 到 23 之前的元素
+      std::print("{} ", *pos);
+    }
+    std::println("");
+
+    coll.erase(8);                                               // 删除值为 8 的元素
+    coll.erase(13);                                              // 删除值为 13 的元素
+    std::println("coll: {}", coll);
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+coll: {3, 5, 8, 9, 11, 13, 17}
+coll: {3, 5, 8, 9, 11, 13, 15, 17, 99}
+coll: {0, 3, 5, 8, 9, 11, 13, 15, 17, 23, 99}
+5 8 9 11 13 15 17
+coll: {0, 3, 5, 9, 11, 15, 17, 23, 99}
+\end{shell}
+
+开头我们声明了一个扁平集合:
+
+\begin{cpp}
+std::flat_set coll{3, 5, 8, 9, 11, 13, 17};                      // 初始化扁平集合
+\end{cpp}
+
+我们使用类模板参数推导(CTAD),从初始化列表推导出扁平集合的元素类型。也可以显式指定:
+
+\begin{cpp}
+std::flat_set<int> coll{3, 5, 8, 9, 11, 13, 17}; // 初始化扁平集合
+\end{cpp}
+
+之后,我们按照关联(以及无序)容器通常的方式插入额外元素、查找元素和删除元素。与往常一样,不允许重复元素,因此第二次插入值 99 没有效果:
+
+\begin{cpp}
+coll.insert(99);                                            // 插入一个元素(若尚未存在)
+coll.insert(99);                                            // 除非使用扁平多重集合,否则无效
+\end{cpp}
+
+出于同样的原因,后来只插入了值 0 和 23,因为值 8 已经存在:
+
+\begin{cpp}
+coll.insert({0, 8, 23});                                 // 插入多个元素(尚未存在的)
+\end{cpp}
+
+程序的行为与使用 \inlcpp{std::set} 时一致。唯一的区别是容器类型以及对应的头文件。
+
+如果使用 \inlcpp{std::flat_multiset},则容器内允许重复元素,因此会把 99 和 8 各插入两次(而不是跳过第二次插入)。\inlcpp{erase()} 会删除所有传入值对应的元素。那时输出将如下:
+
+\begin{shell}
+coll: {3, 5, 8, 9, 11, 13, 17}
+coll: {3, 5, 8, 9, 11, 13, 15, 17, 99, 99}
+coll: {0, 3, 5, 8, 8, 9, 11, 13, 15, 17, 23, 99, 99}
+5 8 8 9 11 13 15 17
+coll: {0, 3, 5, 9, 11, 15, 17, 23, 99, 99}
+\end{shell}
+
+\mySamllsection{\inlcpp{std::flat_set} 与 \inlcpp{std::set} 的差异}
+
+由于扁平集合的元素保存在连续内存中,插入和删除元素时,可能必须把排在后面(值大于等于它)的元素移动(甚至拷贝)到新位置。插入甚至可能触发内存重分配(reallocation),从而移动(或拷贝)所有元素。这两者都会使指针、引用和迭代器失效。
+
+后果是:下面这样在 \inlcpp{std::set} 上可以正常工作的代码,在使用 \inlcpp{std::flat_set} 时会导致未定义行为:
+
+\filename{flat/flatseterase.cpp}
+
+\begin{cpp}
+#include <print>
+#include <flat_set>
+
+int main()
+{
+  std::flat_set coll{2, 3, 5, 8, 11, 13, 20, 33, 99};               // 不含重复元素的扁平集合
+  std::println("coll: {}", coll);
+
+    auto pos5 = coll.lower_bound(5);                      // 从大于等于 5 的元素开始
+    auto pos20 = coll.upper_bound(20);                    // 到小于等于 20 的元素为止
+
+    for (auto pos = pos5; pos != pos20; ++pos) {          // 打印这一子集元素
+      std::print("{} ", *pos);
+    }
+    std::println("");
+
+    coll.erase(11);                                       // 删除值为 11 的元素
+    coll.erase(13);                                       // 删除值为 13 的元素
+
+
+    for (auto pos = pos5; pos != pos20; ++pos) {          // 致命运行时错误
+      std::print("{} ", *pos);
+    }
+}
+\end{cpp}
+
+典型输出可能如下:
+
+\begin{shell}
+coll: {2, 3, 5, 8, 11, 13, 20, 33, 99}
+5 8 11 13 20
+5 8 20 33 99
+\end{shell}
+
+最后一行输出说明出了问题。我们本应迭代到 20,结果却迭代到了两个元素被删除之前 20 所在的位置。若使用 \inlcpp{std::set},代码会正常工作并打印:
+
+\begin{shell}
+coll: {2, 3, 5, 8, 11, 13, 20, 33, 99}
+5 8 11 13 20
+5 8 20
+\end{shell}
+
+传统关联容器与扁平容器之间还有更多差异,我们稍后讨论。
+
+\mySubsubsection{21.2.2}{使用 \inlcpp{std::flat_map} 的示例}
+
+下面是一个使用扁平映射容器的第一个示例:
+
+\filename{flat/flatmap1.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <string>
+#include <flat_map>
+
+int main()
+{
+   // 创建并初始化 string/string 字典:
+   // - 把英文单词翻译成德文
+   std::flat_map<std::string, std::string> dict {
+     {"day", "Tag"},
+     {"strange", "fremd"},
+     {"car", "Auto"},
+     {"smart", "klug"},
+     {"night", "Nacht"},
+     {"street", "Strasse"},
+     {"sort", "sortieren"},
+     {"heart", "Herz"},
+     {"goal", "Ziel"},
+   };
+
+   // 打印元素:
+   for (const auto& [key, val] : dict) {
+     std::cout << key << " <-> " << val << "\n" ;
+   }
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+car <-> Auto
+day <-> Tag
+goal <-> Ziel
+heart <-> Herz
+night <-> Nacht
+smart <-> klug
+sort <-> sortieren
+strange <-> fremd
+street <-> Strasse
+\end{shell}
+
+我们声明了一个把英文单词映射到德文的扁平映射(如果使用 \inlcpp{std::flat_multimap},就可以映射到多个德文单词):
+
+\begin{cpp}
+std::flat_map<std::string, std::string> dict { ... };
+\end{cpp}
+
+为打印元素,我们使用结构化绑定(structured binding),为每个元素的键和值取一个有意义的名字:\footnote{结构化绑定在 C++17 中引入,参见拙著《C++17 – The Complete Guide》。}
+
+\begin{cpp}
+for (const auto& [key, val] : dict) {
+   std::cout << key << " <-> " << val << "\n" ;
+}
+\end{cpp}
+
+同样,程序的行为与使用 \inlcpp{std::map} 时一致。唯一的区别是容器类型以及对应的头文件。
+
+\mySubsubsection{21.2.3}{把 \inlcpp{std::flat_map} 用作关联数组}
+
+纯映射容器(不含集合、不含多重映射)可以用作关联数组。这一点同时适用于 \inlcpp{std::map} 和 \inlcpp{std::unordered_map}。\inlcpp{std::flat_map} 提供了同样的机会:
+
+\filename{flat/flatassoarray.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <flat_map>
+
+int main()
+{
+  std::flat_map<std::string, double> fm;
+
+    // 向集合中“插入或更新”一些元素:
+    fm["Rome"] = 18.5;             // 插入
+    fm["Kiev"] = 32.8;             // 插入
+    fm["London"] = 24.1;           // 插入
+    fm["Berlin"] = 22.6;           // 插入
+
+    std::println("{}", fm);
+
+    fm["London"] = 28.9;           // 更新
+
+    std::println("{}", fm);
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+{"Berlin": 22.6, "Kiev": 32.8, "London": 24.1, "Rome": 18.5}
+{"Berlin": 22.6, "Kiev": 32.8, "London": 28.9, "Rome": 18.5}
+\end{shell}
+
+与其他所有类映射的关联类型一样,你可以使用下标运算符 \inlcpp{[]},把一个键值用作索引来查找或创建元素。该运算符返回对关联值的引用,因此可以用运算符的结果来设置或更新这个值(实际上它总是更新值,因为新插入的元素首先获得默认构造的值)。
+
+我们稍后详细讨论这一点。

@@ -1,0 +1,52 @@
+% 原文标题: 20.3 Using Input Span Streams
+
+同样,可以使用从字符缓冲区读取的 span 流。例如:
+
+\filename{lib/ispanstream.cpp}
+
+\begin{cpp}
+#include <print>
+#include <spanstream>
+
+int main()
+{
+  char input[] = "10 20 30 7.7";
+
+  // initialize a span stream that reads from input:
+  // - ensure the null terminator is not processed by the span stream
+  std::ispanstream ispStrm{{input, sizeof(input)-1}};
+
+  // as long as possible read ints and print them out:
+  while (ispStrm) {
+    int i;
+    ispStrm >> i;
+    if (ispStrm) {
+      std::println("read {}", i);
+    }
+  }
+
+  if (!ispStrm.eof()) {
+    std::println("WARNING: not all input processed");
+  }
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+read 10
+read 20
+read 30
+read 7
+WARNING: not all input processed
+\end{shell}
+
+读取在 7.7 的小数点处停止,因为小数点不是有效的 \inlcpp{int}。
+
+与输入流通常一样,读取不成功时会设置 failbit。其后果是:不调用 \inlcpp{clear()} 就不能再使用该 span 流。
+
+注意,与输出流通常一样,当 span 流到达底层 char 缓冲区末尾时,eofbit 和 failbit 都会被设置。不过为此必须确保末尾不是空终止符,因为它既不是 \inlcpp{int},也不是空白字符。\inlcpp{eof()} 检查之所以有效,是因为 span 流用一个不含空终止符的缓冲区初始化:
+
+\begin{cpp}
+std::ispanstream ispStrm{{input, sizeof(input)-1}}; // -1 to skip the null terminator
+\end{cpp}

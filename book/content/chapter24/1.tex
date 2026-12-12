@@ -1,0 +1,287 @@
+% 原文标题: 24.1 Perfect Forwarding with std::forward_like<>()
+
+C++23 引入了一个新的辅助函数,用于完美转发对象的成员或元素。它也可以用于移动或转发 lambda 捕获。
+
+\mySubsubsection{24.1.1}{\inlcpp{std::forward_like<>()} 的动机}
+
+假设我们想实现一个函数,把一个集合的元素完美转发到另一个集合。然而,由于某种原因,你无法把所有元素整体转发(例如,你可能只想转发满足特定条件的元素)。可以通过重载两个函数来轻松实现:
+
+\filename{lang/insertelems.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <utility> // for std::move()
+
+void debugColl(const std::vector<std::string>& coll, const std::string& name)
+{
+  std::println("{}:", name);
+  for (const auto& s : coll) {
+    std::println(" [{}: {}]", static_cast<const void*>(s.data()), s);
+  }
+}
+
+void insertElemsInto(const std::vector<std::string>& coll, auto& dst)
+{
+  for (const auto& elem : coll) {
+    dst.push_back(elem);             // copy the element
+  }
+}
+void insertElemsInto(std::vector<std::string>&& coll, auto& dst)
+{
+  for (auto&& elem : coll) {
+    dst.push_back(std::move(elem)); // move the element
+  }
+}
+
+int main()
+{
+  std::vector<std::string> coll{"string1withSignificantSize",
+                                "string2withSignificantSize"};
+  debugColl(coll, "coll");
+
+    std::vector<std::string> dest;
+
+    insertElemsInto(coll, dest);                // copy elements of coll into dest
+    insertElemsInto(std::move(coll), dest);     // move elements of coll into dest
+
+    debugColl(coll, "coll after copy and move");
+    debugColl(dest, "dest after copy and move");
+}
+\end{cpp}
+
+我们重载 \inlcpp{insertElemsInto()},把传入的字符串 vector 中的元素逐个拷贝或移动到传入的目标集合:
+
+\begin{cpp}
+void insertElemsInto(const std::vector<std::string>& coll, auto& dst)
+{
+   for (const auto& elem : coll) {
+     dst.push_back(elem);                       // copy the element
+   }
+}
+void insertElemsInto(std::vector<std::string>&& coll, auto& dst)
+{
+   for (auto&& elem : coll) {
+     dst.push_back(std::move(elem));            // move the element
+   }
+}
+\end{cpp}
+
+在 \inlcpp{main()} 中,我们先用一个仍需保留其元素的 vector 调用这些函数,再用 \inlcpp{std::move()} 表明元素不再需要:
+
+\begin{cpp}
+std::vector<std::string> coll{"string1withSignificantSize",
+                                 "string2withSignificantSize"};
+std::vector<std::string> dest;
+...
+insertElemsInto(coll, dest);                    // copy elements of coll into dest
+insertElemsInto(std::move(coll), dest); // move elements of coll into dest
+\end{cpp}
+
+程序在特定平台上的输出可能如下(我们还打印字符串的地址,以查看内存何时被移动):
+
+\begin{shell}
+coll:
+  [0xa00000500: string1withSignificantSize]
+  [0xa000165f0: string2withSignificantSize]
+coll after copy and move:
+  [0xa000004c0: ]
+  [0xa000004e0: ]
+dest after copy and move:
+  [0xa00000480: string1withSignificantSize]
+  [0xa00026770: string2withSignificantSize]
+  [0xa00000500: string1withSignificantSize]
+  [0xa000165f0: string2withSignificantSize]
+\end{shell}
+
+如果只想实现一次 \inlcpp{insertElemsInto()},在内部使用完美转发,就没有直接明了的方式做到这一点。几种简单做法都行不通:
+
+\begin{cpp}
+template<typename CollT>
+void insertElemsInto(CollT&& coll, auto& dst)
+{
+  for (auto&& elem : coll) {
+    dst.push_back(elem);                                              // 糟糕:总是拷贝
+    dst.push_back(std::move(elem));                                   // 糟糕:总是移动
+    dst.push_back(std::forward<decltype(elem)>(elem));                // 糟糕:总是拷贝
+    dst.push_back(std::forward<CollT>(elem));                         // 错误:类型不匹配
+  }
+}
+\end{cpp}
+
+在基于范围的 for 循环中转发传入的集合也无济于事,因为元素的引用是左值引用:
+
+\begin{cpp}
+template<typename CollT>
+void insertElemsInto(CollT&& coll, auto& dst)
+{
+  for (auto&& elem : std::forward<CollT>(coll)) {
+    dst.push_back(elem);                                               // 糟糕:总是拷贝
+    dst.push_back(std::move(elem));                                    // 糟糕:总是移动
+    dst.push_back(std::forward<decltype(elem)>(elem));                 // 糟糕:总是拷贝
+    dst.push_back(std::forward<CollT>(elem));                          // 错误:类型不匹配
+  }
+}
+\end{cpp}
+
+出于同样的原因,使用下标运算符也无济于事:
+
+\begin{cpp}
+template<typename CollT>
+void insertElemsInto(CollT&& coll, auto& dst)
+{
+   for (std::size_t i = 0; i < coll.size(); ++i) {
+     dst.push_back(coll[i]);                                       // 糟糕:总是拷贝
+     dst.push_back(std::move(coll[i]));                            // 糟糕:总是移动
+     dst.push_back(std::forward<decltype(coll)>(coll)[i]);         // 糟糕:总是拷贝
+     dst.push_back(std::forward<decltype(coll[i])>(coll[i])); // 糟糕:总是拷贝
+     dst.push_back(std::forward<decltype(coll)>(coll[i]));         // 错误:类型不匹配
+   }
+}
+\end{cpp}
+
+根本问题在于:整个 vector API 不会把移动语义委托给其成员。无论是下标运算符还是解引用迭代器,都不产生右值引用以支持移动语义。因此,你必须使用 if constexpr 来实现一个泛型函数的函数体,以同时处理拷贝和移动语义。
+
+所有只对成员/元素产生左值引用的容器类型和标准类型都存在这个问题。\inlcpp{std::optional<>} 和 \inlcpp{std::expected<>} 是不存在此问题的类型示例。
+
+\mySubsubsection{24.1.2}{使用 \inlcpp{std::forward_like<>()}}
+
+借助新的辅助函数 \inlcpp{std::forward_like<>()},可以像整体转发对象一样,完美转发成员和元素。上面的程序可以实现如下:
+
+\filename{lang/forwardlike.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <utility> // for std::forward_like<>()
+
+template<typename CollT>
+void insertElemsInto(CollT&& coll, auto& dst)
+{
+  for (auto&& elem : coll) {
+    dst.push_back(std::forward_like<CollT>(elem));            // 按 coll 的类别拷贝或移动
+  }
+}
+
+void debugColl(const std::vector<std::string>& coll, const std::string& name)
+{
+  std::println("{}:", name);
+  for (const auto& s : coll) {
+    std::println(" [{1}: {0}]", s, static_cast<const void*>(s.data()));
+  }
+}
+
+int main()
+{
+  std::vector<std::string> coll{"string1withSignificantSize",
+                                "string2withSignificantSize"};
+  debugColl(coll, "coll");
+
+   std::vector<std::string> dest;
+
+   insertElemsInto(coll, dest);                   // copy elements of coll into dest
+   insertElemsInto(std::move(coll), dest);        // move elements of coll into dest
+
+   debugColl(coll, "coll after copy and move");
+   debugColl(dest, "dest after copy and move");
+}
+\end{cpp}
+
+现在程序的输出与上面一致:
+
+\begin{shell}
+coll:
+  [0xa00000500: string1withSignificantSize]
+  [0xa000165f0: string2withSignificantSize]
+coll after copy and move:
+  [0xa000004c0: ]
+  [0xa000004e0: ]
+dest after copy and move:
+  [0xa00000480: string1withSignificantSize]
+  [0xa00026770: string2withSignificantSize]
+  [0xa00000500: string1withSignificantSize]
+  [0xa000165f0: string2withSignificantSize]
+\end{shell}
+
+借助 \inlcpp{std::forward_like<>()},当 coll 以左值传入时拷贝元素,当 coll 以右值传入时移动元素:
+
+\begin{cpp}
+template<typename CollT>
+void insertElemsInto(CollT&& coll, auto& dst)
+{
+   for (auto&& elem : coll) {
+     dst.push_back(std::forward_like<CollT>(elem)); // 按 coll 的类别拷贝或移动
+   }
+}
+\end{cpp}
+
+可以看到,这不仅方便、易于阅读,在对象不向访问其成员和/或元素的函数委托移动语义时,也很有帮助。
+
+与 \inlcpp{std::move()} 和 \inlcpp{std::forward<>()} 一样,\inlcpp{std::forward_like<>()} 也定义在头文件 \inlcpp{<utility>} 中。
+
+\mySubsubsection{24.1.3}{用 \inlcpp{std::forward_like<>()} 移动 lambda 捕获}
+
+\inlcpp{std::forward_like<>()} 的一个应用,是移动或完美转发 lambda 捕获。
+
+考虑下面的示例:
+
+\filename{lang/forwardcapture.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <utility> // for forward_like<>()
+
+int main()
+{
+  std::vector<std::string> coll;
+
+   std::string dat("stringWithSignificantSize");
+   std::println("dat: [{}: {}]", static_cast<const void*>(dat.data()), dat);
+
+   // 初始化一个可拷贝或移动被捕获数据的 lambda:
+   auto capturedDataInto = [&dat] (this auto&& self, auto& coll) {
+      coll.push_back(std::forward_like<decltype(self)>(dat));
+   };
+
+   capturedDataInto(coll);                             // copy captured data into coll
+   std::move(capturedDataInto)(coll);                  // move captured data into coll
+
+   std::println("dat: [{}: {}]", static_cast<const void*>(dat.data()), dat);
+   std::println("coll:");
+   for (const auto& elem : coll) {
+     std::println(" [{}: {}]", static_cast<const void*>(elem.data()), elem);
+   }
+}
+\end{cpp}
+
+我们用被捕获的字符串 dat 初始化一个 lambda:
+
+\begin{cpp}
+// 初始化一个可拷贝或移动所引用被捕获数据的 lambda:
+auto capturedDataInto = [&dat] (this auto&& self, auto& coll) {
+   coll.push_back(std::forward_like<decltype(self)>(dat));
+};
+\end{cpp}
+
+该 lambda 根据 lambda 自身的值类别转发这个字符串,值类别通过把 lambda 作为显式对象参数 self 传入而获得。当我们不使用移动语义使用 lambda 时,被捕获字符串被拷贝(lambda 是一个纯右值)。当我们用 \inlcpp{std::move()} 使用 lambda、使其具有移动语义时,被捕获字符串被移动。
+
+注意,按值捕获时这种做法也有效:
+
+\begin{cpp}
+// 初始化一个可拷贝或移动其局部被捕获数据的 lambda:
+auto capturedDataInto = [dat] (this auto&& self, auto& coll) {
+   coll.push_back(std::forward_like<decltype(self)>(dat));
+};
+\end{cpp}
+
+同样,可以拷贝或移动被捕获的值(此时它是 dat 的局部拷贝,因此地址不同)。在带移动语义的调用之后再使用 lambda,被捕获字符串就已经被移走:
+
+\begin{cpp}
+capturedDataInto(coll);                    // copy captured data into coll
+std::move(capturedDataInto)(coll);         // move captured data into coll
+capturedDataInto(coll);                    // 糟糕:把已移走的被捕获数据移入 coll
+\end{cpp}
+
+这意味着,可以利用这一特性改善按值捕获的静态 lambda 最后一次使用时的性能。

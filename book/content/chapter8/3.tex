@@ -1,0 +1,85 @@
+% 原文标题: 8.3 auto() and auto{} in Detail
+
+下面我们详细考察 \inlcpp{auto()} 和 \inlcpp{auto{}} 的一些方面。
+
+\mySubsubsection{8.3.1}{auto() 和 auto{} 的类型退化}
+
+与使用 \inlcpp{auto} 进行初始化时一样,传入的实参会发生类型退化(decay)。
+
+首先,这意味着:
+
+\begin{itemize}
+\item
+数组退化为指针。
+\end{itemize}
+
+此外还有更多规则:
+
+\begin{itemize}
+\item
+引用限定符(如 \inlcpp{&})被忽略。
+
+\item
+顶层 const 限定符被忽略。
+
+\item
+函数转换为函数指针。
+\end{itemize}
+
+在极少数情况下,这可能带来差异。考虑下面的示例:
+
+\filename{lang/autodecay.cpp}
+
+\begin{cpp}
+#include <iostream>
+
+template<typename T1, typename T2>
+void foo(const T1&, const T2&)
+{
+  std::cout << "different types\n";
+}
+
+template<typename T>
+void foo(const T&, const T&)
+{
+  std::cout << "same type\n";
+}
+
+int main()
+{
+  int arr1[3] {};
+  int arr2[5] {};
+
+  foo(arr1, arr2);                   // two array of different size passed
+  foo(auto(arr1), auto(arr2));       // two pointers of same type passed
+}
+\end{cpp}
+
+程序的输出如下:
+
+\begin{shell}
+different types
+same type
+\end{shell}
+
+按原样传入数组时,参数引用的是两个大小不同的数组(按规则,按引用传参不会使类型退化)。因此,我们以两个不同类型调用该函数。而传入用 \inlcpp{auto()} 复制出来的数组时,数组退化为指针,且类型同为 \inlcpp{int*}。因此,我们以两个同类型参数调用该函数。
+
+\mySubsubsection{8.3.2}{auto() 与 auto{} 的区别}
+
+通常,调用 \inlcpp{auto()} 和调用 \inlcpp{auto{}} 没有区别。两者都会调用传入实参类型的拷贝构造函数或移动构造函数。
+
+只有一个极其罕见的例外,程序在其中可能表现不同:当传入对象的类型具有一个接受该类型 \inlcpp{std::initializer_list<>} 的构造函数时,\inlcpp{auto{}} 会优先选择这个构造函数。例如:
+
+\begin{cpp}
+struct MyColl {
+ public:
+  MyColl() = default;
+  // initialize with elements that have the same type:
+  MyColl(std::initializer_list<int>);
+  ...
+};
+\end{cpp}
+
+请注意,这是一种非常罕见的情形,只对递归式集合类型才有意义。不过,相比 \inlcpp{auto{}},优先使用 \inlcpp{auto()} 似乎是更好的做法,因为它总是按预期工作。
+
+(感谢 Arthur O'Dwyer 指出这一点。)

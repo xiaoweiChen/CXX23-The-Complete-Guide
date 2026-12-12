@@ -1,0 +1,373 @@
+% 原文标题: 3.2 std::print() and std::println()
+
+C++23对格式化输出的第一批扩展是独立函数 \inlcpp{std::print()} 和 \inlcpp{std::println()}。它们允许程序员直接把格式化输出写到输出流，还提供了特殊的UTF-8支持。
+
+\mySubsubsection{3.2.1}{使用std::print()和std::println()}
+
+把 \inlcpp{std::format()} 生成的字符串传给 \inlcpp{std::cout} 是非常常见的做法。通过调用 \inlcpp{std::print()} 或 \inlcpp{std::println()}，可以直接完成这一步。区别在于 \inlcpp{std::println()} 会自动在输出末尾追加一个换行符。
+
+例如，下面这样的C++20代码:
+
+\begin{cpp}
+std::cout << std::format("Value {}\n", x);
+\end{cpp}
+
+现在可以写成:
+
+\begin{cpp}
+std::print("Value {}\n", x);
+\end{cpp}
+
+或直接:
+
+\begin{cpp}
+std::println("Value {}", x);
+\end{cpp}
+
+完整示例:
+
+\filename{format/println.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+
+int main()
+{
+  std::string str{"hello"};
+  std::println("String '{}' has {} characters", str, str.size());
+  std::println("{1} is the size of string '{0}'\n", str, str.size());
+
+  std::println("val: {:7}",    42);             // minimum width
+  std::println("val: {:7.2f}", 42.0);           // two digits after dot
+  std::println("val: {:7}",    true);           // Boolean value
+  std::println("val: {:7b}",   1000);           // binary
+  std::println("{0}: {0:+07d}\n", '?');         // character with its value
+
+  std::println("val: {:<7}",         42);       // left aligned
+  std::println("val: {:^7}",         42);       // centered
+  std::println("val: {:*^7}",        42);       // centered with fill character
+}
+\end{cpp}
+
+程序的输出如下:
+
+\begin{shell}
+String 'hello' has 5 characters
+5 is the size of string 'hello'
+
+val:      42
+val:   42.00
+val: true
+val: 1111101000
+?: +000063
+
+val: 42
+val:   42
+val: **42***
+\end{shell}
+
+注意，\inlcpp{std::print()} 和 \inlcpp{std::println()} 有自己的头文件 \inlcpp{<print>}。该头文件既不包含 \inlcpp{<iostream>}，也不包含 \inlcpp{<format>}(反之亦然)。每种I/O技术都有自己的头文件:
+
+\begin{itemize}
+\item
+使用I/O流时，必须包含 \inlcpp{<ostream>} 或 \inlcpp{<iostream>} 等头文件。
+
+\item
+使用 \inlcpp{std::format()} 时，必须包含头文件 \inlcpp{<format>}。
+
+\item
+使用 \inlcpp{std::print()} 或 \inlcpp{std::println()} 时，必须包含头文件 \inlcpp{<print>}。
+\end{itemize}
+
+可以组合使用不同的I/O方式。不过，你可能需要包含至多三个头文件(除非导入模块 \inlcpp{std}):
+
+\begin{cpp}
+#include<iostream>       // for std::cout etc.
+#include<format>         // for std::format() etc.
+#include<print>          // for std::print() etc.
+\end{cpp}
+
+\mySubsubsection{3.2.2}{用std::println()写入其他流}
+
+\inlcpp{std::print()} 和 \inlcpp{std::println()} 内部并不会调用 \inlcpp{std::format()} 再把结果写到输出流；相反，它们直接写到 \inlcpp{FILE*} 对象 \inlcpp{stdout}。
+
+可以让这些函数把输出写到另一个流。既可以传入C++ I/O流，也可以传入C \inlcpp{FILE*} 流。
+
+\mySamllsection{写入其他C++输出流}
+
+要让 \inlcpp{std::print()} 和 \inlcpp{std::println()} 写到其他C++输出流，需要把输出流作为额外的第一个参数传入。
+
+例如，可以用 \inlcpp{std::println()} 写入一个以输出文件流打开的文件:
+
+\filename{format/printfile.cpp}
+
+\begin{cpp}
+#include <iostream>             // for std::cerr
+#include <print>
+#include <string>
+#include <vector>
+#include <fstream>
+
+int main()
+{
+  std::string filename = "tmp.txt";
+  std::ofstream file{filename};
+  if (!file) {
+    std::println(std::cerr, "cannot open '{}'", filename);
+    return 1;
+  }
+
+  // write the elements of a collection into the opened file:
+  std::vector<std::string> coll{"Rio", "Tokyo", "Kiev"};
+  for (const auto& elem : coll) {
+    std::println(file, "City: {}", elem);   // formatted output into a file
+  }
+}
+\end{cpp}
+
+该程序把以下内容写入文件 \inlcpp{tmp.txt}:
+
+\begin{shell}
+City: Rio
+City: Tokyo
+City: Kiev
+\end{shell}
+
+另一个例子，也可以用 \inlcpp{std::print()} 写入span流。
+
+注意，不传具体输出流与写到 \inlcpp{std::cout} 之间可能存在差异。因为默认情况下 \inlcpp{std::println()} 直接写到 \inlcpp{stdout}，若不显式传入 \inlcpp{std::cout}，为 \inlcpp{std::cout} 设置的任何格式规范都可能不被遵循。
+
+例如，若强制 \inlcpp{std::cout} 使用千位分隔符，只有显式传入 \inlcpp{std::cout} 时，\inlcpp{std::println()} 才会遵循它。
+
+考虑下面的程序:
+
+\filename{format/printlnloc.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <string>
+#include <locale>
+#include <print>
+
+// define facet of locale with thousands separator:
+struct ThousandsSep : std::numpunct<char> {
+  char do_decimal_point() const override { return '.'; }     // decimal point is dot
+  char do_thousands_sep() const override { return ','; }     // separate with commas
+  std::string do_grouping() const override { return "\3"; }  // every 3 digits
+};
+
+int main()
+{
+  // patch std::cout locale to use thousands separator:
+  std::locale locThSep{std::cout.getloc(), new ThousandsSep{}};
+  std::cout.imbue(locThSep);
+
+  // use locale to print numeric values:
+  std::println("{:10} {:16}", 1000000, 123456.9999);                              // locale not used
+  std::println("{:10L} {:16L}", 1000000, 123456.9999);                            // locale not used
+  std::println(std::cout, "{:10L} {:16L}", 1000000, 123456.9999);                 // locale used
+}
+\end{cpp}
+
+程序的输出如下:
+
+\begin{shell}
+1000000            123456.9999
+1000000            123456.9999
+1,000,000           123,456.9999
+\end{shell}
+
+可以看到，只有在使用格式说明符 \code{L} 并显式传入 \inlcpp{std::cout} 时，千位分隔符的本地化设置才会生效。
+
+\mySamllsection{写入C FILE*流}
+
+\inlcpp{std::print()} 和 \inlcpp{std::println()} 甚至可以写入 \inlcpp{FILE*} 类型的C文件流。这样也可以直接写到管道或套接字。
+
+要写入 \inlcpp{FILE*} 流，可以把另一个C文件流作为第一个参数传入。事实上，下面的调用:
+
+\begin{cpp}
+std::println("Value {}", val);
+\end{cpp}
+
+等价于:
+
+\begin{cpp}
+std::println(stdout, "Value {}", val);
+\end{cpp}
+
+但要注意，\inlcpp{stdout} 是在C头文件 \inlcpp{<stdio.h>} 中定义的宏，可通过 \inlcpp{<cstdio>} 包含。导入模块 \inlcpp{std} 或 \inlcpp{std.compat} 时，\inlcpp{stdout} 不可用。
+
+\mySubsubsection{3.2.3}{std::println()的UTF-8支持}
+
+\inlcpp{std::print()} 和 \inlcpp{std::println()} 引入了增强的UTF-8支持。在介绍新的支持之前，先看看为什么在C++程序中使用UTF-8字符序列有时会彻底失败。
+
+\mySamllsection{C++中UTF-8支持的问题}
+
+编程中存在多种字符集，它们把整数值映射到具体字符。不同字符集会以不同方式解释相同的值:
+
+\begin{itemize}
+\item
+简单形式下，每个字节(\inlcpp{char} 值)代表一个字符，但具体是哪个字符可能不同。
+
+\item
+由于世界上的字符远多于256个，有些字符集为每个字符使用16甚至32位。
+
+\item
+为节省内存，UTF-8字符集采用不同做法:不同字符使用不同字节数(即所谓码元)。常用字符只用一个字节(码元)，不常见的字符用两个、三个甚至四个字节(码元)。
+\end{itemize}
+
+\begin{center}
+\includegraphics[width=0.7\textwidth]{book/content/chapter3/images/embedded_p40_4.png}\\
+图3.1 UTF-8与字符编码
+\end{center}
+
+遗憾的是，我们无法得知一个字符序列使用的是哪种字符集(没有地方指定编码)。相反，必须在整个工具链中都了解并正确使用该字符集。这可能产生如图3.1所示的后果:
+
+\begin{itemize}
+\item
+假设我们想要字符串 \code{"Köln 100€"}(Köln 是德国城市科隆的德语名，包含一个"O变音符号"(带分音符的O)；\code{€} 是2002年启用的欧洲货币符号)。
+
+\item
+在旧式7位US-ASCII字符集中，O变音符号和 \code{€} 这两个字符都没有对应值。
+
+\item
+在旧式扩展西欧字符集ISO-Latin-1中，O变音符号的十六进制值为 \code{0xF6}，但还没有 \code{€} 符号的值。
+
+\item
+在为支持 \code{€} 符号而引入的扩展西欧字符集ISO-Latin-9中，这两个特殊符号都有值。这里需要9个字节来存储 \code{Köln 100€} 这9个字符。
+
+\item
+在Windows-1252(Windows原生西欧字符集)中，存储 \code{Köln 100€} 这9个字符仍需9个字节。O变音符号值相同；但 \code{€} 符号值不同。其后果是，在Windows平台上，把值 \code{0xA4} 作为字符打印可能并不会输出 \code{€} 符号。
+
+\item
+UTF-8的引入是为了能够以可移植方式使用全世界所有字符书写字符序列。为节省内存，不为每个字符使用16或32位，而是只有"不太常见"的字符使用两个、三个甚至四个字节(码元)。此时字符串 \code{Köln 100€} 需要12个字节，因为O变音符号用2个字节，\code{€} 符号甚至用3个字节。
+
+\item
+不过，这种UTF-8编码的字符串必须被正确处理。若不知道使用的是哪种字符集，\inlcpp{char} 数组可能被解释为每个字符占一个字节，从而输出乱码。在Windows上，终端常以代码页850或858作为原生字符集，这会得到图3.1底部一行所示的字符序列。
+\end{itemize}
+
+在C++程序中使用UTF-8字符串很容易遇到这个问题。考虑下面的初始化:
+
+\begin{cpp}
+const char* data = "K\u00F6ln 100\u20AC";
+\end{cpp}
+
+这条语句用Unicode字符 \code{\textbackslash u00F6}(O变音符号 ö)和 \code{\textbackslash u20AC}(\code{€} 符号)初始化一个字符序列。
+
+这里初始化的内容取决于平台:
+
+\begin{itemize}
+\item
+有些平台可能用原生字符序列初始化一个含10个 \inlcpp{char} 的数组(每个字符占一个字节，再加一个字节的空终止符)。
+
+\item
+支持UTF-8的平台(原生支持，或在编辑器和编译器中显式开启)会用每个UTF-8字符相应的字节数初始化一个含13个 \inlcpp{char} 的数组(再加一个字节的空终止符)。
+\end{itemize}
+
+若使用支持UTF-8的编辑器和编译器，也可以直接输入字符:
+
+\begin{cpp}
+const char* data = "Köln 100€";
+\end{cpp}
+
+但这段源码并不能移植到所有平台。
+
+能否成功打印 \inlcpp{data}，取决于使用的是哪种字符集，以及运行期字符集是否匹配并支持其编码中的所有字符。在基于Linux的系统上，这段代码通常运行良好；但在开启了UTF-8支持的Windows系统上，输出可能会像图3.1底部一行那样出现乱码。
+
+\mySamllsection{使用char8\_t}
+
+自C++20起，可以使用类型 \inlcpp{char8_t} 强制程序使用UTF-8字符序列。可以简单地声明:
+
+\begin{cpp}
+const char8_t* data = u8"K\u00F6ln 100\u20AC";
+\end{cpp}
+
+若受支持，这保证初始化一个含13个字节、每个字节类型为 \inlcpp{char8_t} 的数组。也就是说，\inlcpp{char8_t} 是UTF-8字符/字符串的一个字节(码元)。
+
+但要注意，有些平台并未正确支持该类型，而且 \inlcpp{char8_t} 类型的支持(目前)还非常有限。尤其是，\inlcpp{char} 数组与 \inlcpp{char8_t} 数组之间没有(隐式)转换。
+
+\mySamllsection{std::print()和std::println()的UTF-8支持}
+
+\inlcpp{std::print()} 或 \inlcpp{std::println()} 改进了对UTF-8字符序列的处理，前提是代码以字符串字面量的UTF-8编码编译\footnote{UTF-8字面量编码是gcc和Clang的默认值；在Microsoft Visual C++中可用 \code{/utf-8} 开启。}，且字符使用 \inlcpp{char} 类型。在这种情况下，输出在所有支持所用字符的平台上都保证正常工作。注意，UTF-8字节(码元)的新类型 \inlcpp{char8_t}(目前)尚不支持。
+
+作为示例，考虑下面的程序:
+
+\filename{format/printutf8.cpp}
+
+\begin{cpp}
+// - compile with VC++:
+//     cl /O2 /std:c++latest /EHsc /utf-8 utf8.cpp
+#include <iostream>
+#include <format>
+#include <print>
+
+int main()
+{
+  // use "Köln 100 C" as UTF-8 string literal with Unicode:
+  constexpr const char* data = "K\u00F6ln 100\u20AC";
+
+  // print the value of each character:
+  std::println("hex dec char");
+  std::println("--------------");
+  for (auto p = data; *p != '\0'; ++p) {
+    std::println(" {0:2X} {0:3d} '{0}'", *p);
+  }
+  std::println("");
+
+  std::cout << "** << and format():\n";
+  std::cout << data << '\n';                // might print garbage (on Windows)
+  std::cout << std::format("{}\n", data);   // might print garbage (on Windows)
+  std::cout << "** print() and println():\n";
+  std::print("{}\n", data);                 // prints "Köln 100 C"
+  std::println(data);                       // prints "Köln 100 C"
+}
+\end{cpp}
+
+程序中使用了图3.1的特殊字符和不同的输出形式。基于Linux的平台通常没有问题。然而，在原生Windows平台上强制使用UTF-8字面量编码(Visual C++编译器 \inlcpp{cl} 的 \code{/utf-8} 选项)时，输出可能如下:
+
+\begin{shell}
+hex dec char
+--------------
+ 4B   75 'K'
+ C3 195 '?'
+ B6 182 '?'
+ 6C 108 'l'
+ 6E 110 'n'
+ 20   32 ' '
+ 31   49 '1'
+ 30   48 '0'
+ 30   48 '0'
+ E2 226 '?'
+ 82 130 '?'
+ AC 172 '?'
+** << and format():
+K??ln 100???
+K??ln 100???
+** print() and println():
+Köln 100€
+Köln 100€
+\end{shell}
+
+首先遍历初始化的UTF-8字符串 \inlcpp{data} 的全部12个字节(码元)。可以看到，O变音符号用了2个字节，\code{€} 符号用了3个字节(码元)。
+
+然后用不同形式输出 \inlcpp{data}。可以看到，只有使用 \inlcpp{std::print()} 或 \inlcpp{std::println()} 时，特殊字符才被正确处理。使用输出运算符 \inlcpp{<<} 或 \inlcpp{std::format()} 时，由于这12个字节按控制台代码页字符编码解释，会得到符合平台特性的乱码。
+
+C++23处理这一行为的方式是，\inlcpp{std::print()} 和 \inlcpp{std::println()} 内部可能调用不同的输出来执行格式化:
+
+\begin{itemize}
+\item
+原生UTF-8字面量编码时调用:
+
+\begin{cpp}
+std::vprint_unicode(strm, format, std::make_format_args(args...))
+\end{cpp}
+
+\item
+非原生UTF-8字面量编码时调用:
+
+\begin{cpp}
+std::vprint_nonunicode(strm, format, std::make_format_args(args...))
+\end{cpp}
+\end{itemize}
+

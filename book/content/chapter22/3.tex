@@ -1,0 +1,106 @@
+% 原文标题: 22.3 Attribute [[assume(...)]]
+
+所有主流 C++ 编译器都提供特殊命令,以便基于若干假设来优化代码,这些假设限制了给定 C++ 代码的灵活性。不过,这些假设不可移植:名称和语义都各不相同。
+
+C++23 现在通过一个新属性提供了一种可移植的方式来表述假设:\inlcpp{[[assume (...)]]}。
+
+\mySamllsection{使用属性 \inlcpp{[[assume(...)]]} 的示例}
+
+考虑下面的示例,它返回传入的原始数组 \inlcpp{data} 中前 size 个 int 元素的和:
+
+\begin{cpp}
+long sumOf(int* data, std::size_t size)
+{
+   long sum = 0;
+   for (std::size_t i = 0; i < size; ++i) {
+     sum += data[i];
+   }
+   return sum;
+}
+\end{cpp}
+
+如果我们知道在当前上下文里 size 只能介于 1 和 4 之间,就可以按下面这样使用新属性:
+
+\begin{cpp}
+long sumOf(int* data, std::size_t size)
+{
+  [[assume(size > 0)]];         // 假设 size 大于 0
+  [[assume(size <= 4)]];        // 假设 size 小于等于 4
+  long sum = 0;
+  for (std::size_t i = 0; i < size; ++i) {
+     sum += data[i];
+  }
+  return sum;
+}
+\end{cpp}
+
+生成的汇编代码可能明显更小、更快。例如,在 gcc 上,代码可能从
+
+\begin{shell}
+1   "sumOf(int*, unsigned long)":
+2           test    rsi, rsi
+3           je      .L4
+4           lea     rcx, [rdi+rsi*4]
+5           xor     eax, eax
+6   .L3:
+7           movsxd rdx, DWORD PTR [rdi]
+8           add     rdi, 4
+9           add     rax, rdx
+10           cmp     rdi, rcx
+11           jne     .L3
+12           ret
+13   .L4:
+14           xor     eax, eax
+15           ret
+\end{shell}
+
+变为仅
+
+\begin{shell}
+1   "sumOf(int*, unsigned long)":
+2           lea     rcx, [rdi+rsi*4]
+3           xor     eax, eax
+4   .L2:
+5           movsxd rdx, DWORD PTR [rdi]
+6           add     rdi, 4
+7           add     rax, rdx
+8           cmp     rdi, rcx
+9           jne     .L2
+10           ret
+\end{shell}
+
+因为编译器可以跳过对 size 为 0 的处理。
+
+当然,其效果高度依赖具体实现。有些编译器什么都不改变,另一些则可能通过有条件地把一个值累加到前一个值最多三次来展开循环。
+
+违反任何假设都会导致未定义行为:
+
+\begin{cpp}
+int arr[]{1, 2, 3, 4, 5, 6, 7, 8};
+std::cout << sumOf(arr, 3) << '\n'; // 6
+std::cout << sumOf(arr, 4) << '\n'; // 10
+std::cout << sumOf(arr, 7) << '\n'; // 致命运行时错误
+\end{cpp}
+
+对这个示例而言,未定义行为可能表现为程序异常终止、死循环,或仅仅是错误输出。
+
+与其他属性不同,\inlcpp{[[assume]]} 属性会改变生成代码的功能,不能被忽略。
+
+\mySamllsection{属性 \inlcpp{[[assume(...)]]} 的语法}
+
+assume 属性的参数必须是单个布尔条件表达式。不允许赋值和顶层逗号运算符(如果要使用逗号运算符,可以再加一对括号)。例如:
+
+\begin{cpp}
+[[assume(x != y)]];          // 正确
+[[assume(x = y)]];           // 错误
+\end{cpp}
+
+传入的条件不会被求值,对生成的代码也没有任何副作用:
+
+\begin{cpp}
+[[assume(++x == 1)]];      // assume(x == 0) 的古怪替代;x 不会被修改
+\end{cpp}
+
+应当避免这类假设。假设越复杂,编译器就越不太可能采纳它。
+
+如果假设被打破,程序结果为未定义行为。这可能意味着任何情况:死循环、核心转储、错误值,甚至偶然得到正确结果——而这种结果不可移植。

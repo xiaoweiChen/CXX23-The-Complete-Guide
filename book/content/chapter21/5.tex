@@ -1,0 +1,180 @@
+% 原文标题: 21.5 Flat Containers in Detail
+
+本节给出扁平容器使用方式的细节,重点关注与传统关联容器不同的特殊能力和行为。除了记录主要 API,我们也记录那些出人意料或并不提供的内容。
+
+\mySubsubsection{21.5.1}{异常处理}
+
+传统关联容器的异常安全保证并不适用于扁平容器。由于插入和删除通常会移动元素,这些操作可能抛出。
+
+如果任一成员函数以异常退出,扁平容器仍然保持有序(且无重复元素)。
+
+\mySubsubsection{21.5.2}{处理底层容器}
+
+扁平映射容器通过成员函数 \inlcpp{keys()} 和 \inlcpp{values()} 提供对底层容器的只读访问。
+
+例如,可以用它检查底层 vector 的容量:
+
+\begin{cpp}
+auto capaKeys = fmap.keys().capacity();
+auto capaVals = fmap.values().capacity();
+\end{cpp}
+
+遗憾的是,扁平集合和多重集合缺少这样的成员函数。唯一可用的技巧是:
+
+\begin{cpp}
+auto&& data = std::move(fset).extract(); // 临时移出底层 vector
+auto capa = data.capacity();                     // 检查容量
+fset.replace(std::move(data));                   // 把底层 vector 移回扁平集合
+\end{cpp}
+
+注意,这段代码替换了底层容器,这与直接访问并不相同。
+
+\mySubsubsection{21.5.3}{移出并替换底层容器}
+
+扁平容器还提供了一个 API,可以把底层容器(连同其全部值)移出,再移回或替换它们:
+
+\begin{itemize}
+\item
+成员函数 \inlcpp{extract()} 移出底层容器:
+\begin{itemize}
+\item
+对于扁平集合和多重集合,\inlcpp{extract()} 返回被移出的底层容器。
+\item
+对于扁平映射和多重映射,\inlcpp{extract()} 返回一个数据结构,其中成员 \inlcpp{keys} 保存被移出的底层键容器,成员 \inlcpp{values} 保存被移出的底层值容器。
+\end{itemize}
+
+\item
+成员函数 \inlcpp{replace()} 用传入的容器替换底层容器。它要求元素已经有序(且无重复)。
+\end{itemize}
+
+这两个函数都只处理右值,因此只能传入临时对象或用 \inlcpp{std::move} 标记的对象。
+
+\inlcpp{extract()} 与 \inlcpp{replace()} 的一个应用是为底层 vector 中的元素预留特定大小的内存。其他示例可在扁平集合和扁平映射这些函数的文档中找到。
+
+\mySubsubsection{21.5.4}{扁平容器的 \inlcpp{reserve()} 与 \inlcpp{capacity()}}
+
+使用扁平容器而非传统关联容器的唯一理由是性能。默认情况下,元素保存在一个或两个 vector 的内存中。vector 提供了一个对其性能也很重要的 API:
+
+\begin{itemize}
+\item
+借助 \inlcpp{reserve()} 可以提前分配足够内存。
+\item
+借助 \inlcpp{capacity()} 可以判断是否有必要调用 \inlcpp{reserve()}。
+\end{itemize}
+
+一个附带效果是:在没有内存分配的情况下,\inlcpp{begin()}(以及具有某一下标的元素地址)是稳定的。
+
+因此,对扁平容器的每个使用者来说,这些容器不提供直接控制内存用量的成员函数,都是一个巨大的意外。\footnote{Boost 扁平容器提供了这些成员函数。} 理由是:可能存在其他底层容器类型,对它们而言 \inlcpp{reserve()} 可能不存在,或作用不同。
+
+不过,存在一些变通办法来控制扁平容器的容量:\footnote{感谢 Jonathan Wakely 指出这些变通办法。}
+
+对于扁平集合和多重集合,可以如下操作:
+
+\begin{cpp}
+std::flat_set<std::string> fset;
+...
+ // 增大扁平集合 vector 的容量:
+ auto vec = std::move(fset).extract();                // 临时移出底层 vector
+ vec.reserve(vec.capacity() * 5);                     // 把容量提高到 5 倍
+ fset.replace(std::move(vec));                        // 把 vector 移回扁平集合
+\end{cpp}
+
+对于扁平映射和多重映射,可以如下操作:
+
+\begin{cpp}
+std::flat_map<std::string, double> fmap;
+...
+auto newCapa = fmap.keys().capacity() * 5; // 把容量提高到 5 倍
+auto data = std::move(fmap).extract();            // 临时移出底层 vector
+data.keys.reserve(newCapa);                       // 增大键 vector 的容量
+data.values.reserve(newCapa);                     // 增大值 vector 的容量
+fmap.replace(std::move(data.keys),                // 把 vector 移回扁平映射
+               std::move(data.values));
+\end{cpp}
+
+扁平映射和多重映射还提供了下面这种“取巧”的方式,直接修改底层 vector 的容量:
+
+\begin{cpp}
+auto newCapa = fmap.keys().capacity() * 5;
+const_cast<std::vector<std::string>&>(fmap.keys()).reserve(newCapa);
+const_cast<std::vector<double>&>(fmap.values()).reserve(newCapa);
+\end{cpp}
+
+这种方式使用成员函数 \inlcpp{keys()} 和 \inlcpp{values()},遗憾的是它们只返回底层 vector 的 const 引用。因此,需要用 \inlcpp{const_cast<>} 才能调用 \inlcpp{reserve()}。难看,但有效。
+
+对于扁平集合或多重集合,这种技巧不可行,因为它们不提供相应成员函数来直接访问底层容器。
+
+\mySubsubsection{21.5.5}{使用分配器}
+
+扁平容器不提供分配器的模板参数。然而,这并不意味着不能使用特定分配器。你必须在底层容器中指定分配器类型。然后,所有构造函数都提供了把相应分配器作为最后一个参数传入的选项。
+
+作为示例,我们再次使用在介绍 \inlcpp{std::generator} 协程接口的章节中引入的跟踪型多态内存资源(tracing PMR)。借助该资源,可以像下面这样初始化并使用一个跟踪内存分配的扁平映射:
+
+\filename{flat/flatmapalloc.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <functional>
+#include <numbers>
+#include <flat_map>
+#include "tracingpmr.hpp"
+
+int main()
+{
+    // 用跟踪型内存资源初始化一个扁平映射:
+    TracingPMR tracingPool;
+    std::flat_map<std::pmr::string, double, std::less<>,
+                  std::pmr::vector<std::pmr::string>,
+                  std::pmr::vector<double>>
+      fm{&tracingPool};
+
+    std::println("*** insert pi:");
+    fm.emplace("pi", std::numbers::pi);
+
+    std::println("\n*** insert e:");
+    fm.emplace("e", std::numbers::e);
+
+    std::println("\n*** insert sqrt2:");
+    fm.emplace("sqrt2", std::numbers::sqrt2);
+
+    std::println("\n*** insert sqrt3:");
+    fm.emplace("sqrt3", std::numbers::sqrt3);
+
+    std::println("\n{}", fm);
+}
+\end{cpp}
+
+输出会有所不同,因为元素可能大小不同、位于不同内存位置,底层 vector 也可能采用不同容量策略。下面是容量在重分配时翻倍的 vector 的一种可能输出:
+
+\begin{shell}
+*** insert pi:
+allocate 40 Bytes
+allocate 8 Bytes
+
+*** insert e:
+allocate 80 Bytes
+deallocate 40 Bytes
+allocate 16 Bytes
+deallocate 8 Bytes
+
+*** insert sqrt2:
+allocate 160 Bytes
+deallocate 80 Bytes
+allocate 32 Bytes
+deallocate 16 Bytes
+
+*** insert sqrt3:
+
+{"e": 2.7182818284590, "pi": 3.1415926535898, "sqrt2": 1.41421356237310, ... }
+deallocate 32 Bytes
+deallocate 160 Bytes
+\end{shell}
+
+可以看到,每次都有两次分配:一次给键 vector,一次给值 vector。容量从 1 增长到 2,再增长到 4。因此,键分别分配 40、80、再到 160 字节,值则分别分配 8、16、再到 32 字节。最后一次插入没有触发重分配,因为该实现已经为四个元素分配了内存。每次重分配之后以及最后,程序都会释放不再使用的内存。
+
+如果插入长键的元素(从而不适用短字符串优化),会看到就连元素的键也使用该内存资源:
+
+\begin{cpp}
+fm.emplace("nineDotNineNineNineNine", 9.9999); // 新键使用 tracingPool
+\end{cpp}

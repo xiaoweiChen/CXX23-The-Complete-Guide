@@ -1,0 +1,49 @@
+% 原文标题: 5.2 Other Code Affected by a Broken Range-Based for Loop
+
+早在 C++11 发布之前,人们就已经知道:当基于范围的 for 循环无法遍历指向临时对象的引用时,这种情况多少是有问题的。随着时间推移,该问题出现得越来越频繁(尤其是在引入新的引用类型之后)。
+
+下面是一些因遍历指向临时对象的引用而损坏的代码示例:
+
+\begin{cpp}
+for (auto e : getVector()[0]) ...                     // BROKEN before C++23, OK now
+
+for (auto valueElem : getMap()["key"]) ...            // BROKEN before C++23, OK now
+
+for (auto e : get<0>(getTuple())) ...                 // BROKEN before C++23, OK now
+
+for (char c : get<string>(getVariant())) ...           // BROKEN before C++23, OK now
+
+for (auto s : std::span{arrOfConst()}.last(2)) ...    // BROKEN before C++23, OK now
+
+for (auto e : std::span(getVector().data(), 2)) ...  // BROKEN before C++23, OK now
+
+for (auto e: co_await coroReturningRef()) ...        // BROKEN before C++23, OK now
+\end{cpp}
+
+该修复还消除了下面这种不一致:
+
+\begin{itemize}
+\item
+遍历临时对象的成员,一直都可以正常工作:
+
+\begin{cpp}
+for (const auto& elem: getTmp().values) ...   // always OK
+\end{cpp}
+
+\item
+遍历返回指向临时对象之引用的成员函数,在 C++23 之前是损坏的:
+
+\begin{cpp}
+for (const auto& elem: getTmp().getValue()) ...   // BROKEN before C++23, OK now
+\end{cpp}
+\end{itemize}
+
+这意味着:把一个公有成员换成访问器成员函数,可能会突然引发严重的运行时错误。同样地,自 C++23 起这两种写法都是安全的。
+
+最后要指出,能够遍历指向临时对象的引用,还有助于避免 C++23 起可用的某些代码所带来的问题。例如,可以安全地遍历一个 \inlcpp{std::expected<>} 对象的预期值或意外值:
+
+\begin{cpp}
+for (const auto& elem : getExpectedColl().value()) ...   // OK
+\end{cpp}
+
+甚至,按引用传入的容器所生成的值,其循环遍历也突然可以正常工作了(不过一般而言,把任何东西按引用传给生成器都应当非常谨慎)。

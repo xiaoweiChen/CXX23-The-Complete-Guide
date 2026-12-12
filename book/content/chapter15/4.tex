@@ -1,0 +1,30 @@
+% 原文标题: 15.4 Performance of std::ranges::to<>() and Using std::from_range
+
+从范围直接初始化(由 \inlcpp{std::ranges::to<>()} 间接调用)能够直接访问容器的内存,因此采用这种方式可以提升性能。
+
+在提出该特性的论文中,作者对比了三种不同的场景:
+
+\begin{itemize}
+\item
+迭代器构造:
+\begin{cpp}
+auto c = rg | views::common;
+std::vector<T> vec(c.begin(), c.end());
+\end{cpp}
+
+\item
+\inlcpp{reserve()} 与 \inlcpp{copy()}(在没有标签时类似于 \inlcpp{std::ranges::to<>()}):
+\begin{cpp}
+std::vector<T*> vec;
+vec.reserve(std::ranges::distance(rg));
+std::ranges::copy(rg, std::back_inserter(vec));
+\end{cpp}
+
+\item
+使用 \inlcpp{std::from_range}:
+\begin{cpp}
+std::vector vec(std::from_range, rg);
+\end{cpp}
+\end{itemize}
+
+使用 \inlcpp{std::from_range} 明显优于另外两种方式(运行时间可能减半;详见 \url{https://wg21.link/p1206r7})。

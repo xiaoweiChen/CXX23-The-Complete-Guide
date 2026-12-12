@@ -1,0 +1,135 @@
+% 原文标题: 14.3 Filtering Views
+
+本节讨论 C++23 引入的、从给定范围或视图中筛除元素的所有视图。
+
+\mySubsubsection{14.3.1}{stride 视图}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{属性} & \textbf{说明} \\
+\midrule
+\endfirsthead
+\endhead
+适配器 & \code{std::views::stride()} \\
+类型 & \code{std::ranges::stride\_view<>} \\
+内容 & 范围中每隔 n 个元素取一个 \\
+元素类型 & 与传入范围的元素类型相同 \\
+要求 & 至少为输入范围 \\
+类别 & 与传入范围相同,至多为随机访问 \\
+是否具有大小 & 作用于具有大小的范围时 \\
+是否为公共范围 & 作用于既是公共范围、又具有大小,或纯输入/前向范围时 \\
+是否为借用范围 & 作用于借用范围时 \\
+缓存 & 无 \\
+可否 const 迭代 & 作用于可 const 迭代的范围时 \\
+const 传播 & 仅作用于右值范围时 \\
+\bottomrule
+\end{longtable}
+
+stride 视图引用传入范围中每隔 n 个元素。
+
+下面是一个使用 stride 视图的完整示例程序:
+
+\filename{ranges/strideview.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::vector coll{1, 2, 3, 4, 5, 6, 7, 8, 9};
+
+  std::println("{}", coll);                                          // 1 2 3 4 5 6 7 8 9
+  std::println("{}", std::ranges::stride_view{coll, 3});             // 1 4 7
+  std::println("{}", coll | std::views::stride(3));                  // 1 4 7
+}
+\end{cpp}
+
+由于以偏移 3 初始化 stride 视图,该视图引用每隔第三个元素。程序输出如下:
+
+\begin{shell}
+[1, 2, 3, 4, 5, 6, 7, 8, 9]
+[1, 4, 7]
+[1, 4, 7]
+\end{shell}
+
+偏移量必须是正整数(可转换为底层范围的差值类型)。
+
+\mySamllsection{stride 视图的类型}
+
+stride 视图也可以、通常也应当用范围适配器创建:
+
+\begin{cpp}
+std::views::stride(rg, offset)
+rg | std::views::stride(offset)
+\end{cpp}
+
+与视图的惯例一致,stride 视图在内部把传入范围保存为视图(借助范围适配器 \inlcpp{std::views::all()}):
+
+\begin{itemize}
+\item
+对传入的视图直接引用。
+
+\item
+对容器和其他非视图范围,间接引用:左值用 ref\_view,右值用 owning\_view。
+\end{itemize}
+
+例如:
+
+\begin{cpp}
+std::vector<std::string> vec;
+...
+std::views::stride(vec, 3)                                // stride view of ref view to vector
+std::views::stride(std::move(vec), 3)                     // stride view of owning view to vector
+std::views::stride(std::views::iota(1,9), 3)              // stride view to iota view
+\end{cpp}
+
+因此,只要传入范围有效,stride 视图就有效(除非传入的是临时容器,此时容器被移入一个 owning 视图)。
+
+视图的类型是 \inlcpp{std::ranges::stride_view<>},模板形参是底层视图的类型。
+
+也可以不用范围适配器直接初始化 stride 视图:
+
+\begin{cpp}
+std::vector<std::string> vec;
+...
+std::ranges::stride_view v{vec, 3};
+\end{cpp}
+
+\mySamllsection{stride 视图的特殊特征}
+
+stride 视图提供自己的迭代器,类别与底层范围相同,但至多为随机访问。
+
+注意,只有当底层范围是公共范围,并且要么具有大小、要么不是双向范围(纯输入或前向范围)时,stride 视图才是公共范围(迭代器与哨兵类型相同)。为协调类型,可能需要使用 common 视图。
+
+\mySamllsection{stride 视图的接口}
+
+表 14.3 列出了 stride 视图的 API。可以看到,stride 视图提供了一个特殊成员函数 \inlcpp{stride()},用于查询视图实际的步长。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+stride\_view v\{\} & 引用默认构造范围的 stride\_view \\
+stride\_view v\{rg, n\} & 引用范围 rg 中每隔 n 个元素的 stride\_view \\
+v.begin() & 返回 begin 迭代器 \\
+v.end() & 返回哨兵(end 迭代器) \\
+v.cbegin() & 返回常量 begin 迭代器 \\
+v.cend() & 返回常量哨兵(end 迭代器) \\
+v.empty() & 返回 v 是否为空(范围支持时可用) \\
+if (v) & 若非空则为 true(\inlcpp{empty()} 已定义时可用) \\
+v.size() & 返回元素个数(引用具有大小的范围时可用) \\
+v.front() & 返回第一个元素(前向迭代时可用) \\
+v.back() & 返回最后一个元素(双向且为公共范围时可用) \\
+v[idx] & 返回第 idx 个元素(随机访问时可用) \\
+v.base() & 返回对 v 所引用或持有范围的引用 \\
+v.stride() & 返回前进到下一个元素所用的偏移量 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 14.3 类 \code{std::ranges::stride\_view<>} 的操作
+\end{center}

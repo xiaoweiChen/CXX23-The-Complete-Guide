@@ -1,0 +1,238 @@
+% 原文标题: 19.2 Layouts of std::mdspan
+
+到目前为止,我们把 mdspan 示例中的元素解释为具有行主序(row-major)映射:映射中先访问第一行的所有元素,再访问第二行的所有元素,依此类推。不过,mdspan 允许程序员处理不同的映射,并提供了相应的标准布局。
+
+\mySubsubsection{19.2.1}{使用列优先布局的 std::mdspan}
+
+要使用列主序(column-major)而非默认行主序的映射,可以使用标准布局类型 \inlcpp{std::layout_left}。
+
+考虑下面的程序:
+
+\filename{mdspan/mdspanleft.cpp}
+
+\begin{cpp}
+#include <vector>
+#include <mdspan>
+#include "print2d.hpp"
+
+int main()
+{
+  std::vector coll{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+
+  // mdspan of rows of 3 values:
+  std::mdspan mds{coll.data(), coll.size() / 3, 3};
+  print2D(mds);
+
+  // mdspan of rows of 3 values with column-oriented layout:
+  std::mdspan<int, std::dextents<std::size_t, 2>,
+              std::layout_left> mdsl{coll.data(),coll.size() / 3, 3};
+  print2D(mdsl);
+}
+\end{cpp}
+
+在 \inlcpp{main()} 的第一部分,我们使用默认的行主序映射,得到如下输出:
+
+\begin{shell}
+mdspan of 4 rows:
+  1 2 3
+  4 5 6
+  7 8 9
+  10 11 12
+\end{shell}
+
+这里使用的是默认布局 \inlcpp{std::layout_right},它规定了这种映射。
+
+把 \inlcpp{std::layout_left} 作为第三个模板参数传入后,我们把映射改为列主序。结果,程序第二部分输出如下:
+
+\begin{shell}
+mdspan of 4 rows:
+  1 5 9
+  2 6 10
+  3 7 11
+  4 8 12
+\end{shell}
+
+可以看到,这个二维 mdspan 映射到底层数据时,先存储第一列的所有元素,再存储第二列的所有元素,依此类推。
+
+\mySubsubsection{19.2.2}{使用用户定义布局的 std::mdspan}
+
+借助 \inlcpp{std::layout_stride} 的映射,可以自己指定每个维度所使用的偏移。
+
+\mySamllsection{带间隙的不相交子集}
+
+下面的示例演示步长视图是如何工作的:
+
+\filename{mdspan/mdspanstride.cpp}
+
+\begin{cpp}
+#include <vector>
+#include <ranges>
+#include <mdspan>
+#include "print2d.hpp"
+
+int main()
+{
+  std::vector vec{std::from_range, std::views::iota(1, 81)};                    // elements from 1 to 80
+
+  // 4 rows of 3 columns over every second element:
+  std::mdspan mds{vec.data(),
+                  std::layout_stride::mapping{std::extents{4, 3},
+                                              std::array{6, 2}}};
+  print2D(mds);
+
+  // maximum rows for 3 columns over every second element:
+  std::layout_stride::mapping map2nd3{std::extents{(vec.size()+1) / 6, 3},
+                                      std::array{6, 2}};
+  std::println("required size: {}", map2nd3.required_span_size());
+  mds = std::mdspan{vec.data(), map2nd3};
+  print2D(mds);
+}
+\end{cpp}
+
+首先,我们使用用 \inlcpp{std::from_range} 初始化容器的新特性,用 1 到 80 的所有值初始化一个 vector:
+
+\begin{cpp}
+std::vector vec{std::from_range, std::views::iota(1, 81)}; // elements from 1 to 80
+\end{cpp}
+
+然后,我们如下初始化 mdspan:
+
+\begin{cpp}
+// 4 rows of 3 columns over every second element:
+std::mdspan mds{vec.data(),
+                std::layout_stride::mapping{std::extents{4, 3},
+                                            std::array{6, 2}}};
+\end{cpp}
+
+这里用一个特定的步长映射初始化 mdspan。映射首先接收 extents,于是我们初始化一个 4 行 3 列的值的 mdspan。有意思的部分是传给映射的第二个参数,它定义了每个维度走到下一块数据(行、列)所使用的偏移:
+
+\begin{itemize}
+\item
+从第一行到第二行,偏移为 6。
+
+\item
+从第一列到第二列,偏移为 2。
+\end{itemize}
+
+因此,我们创建了一个 4 行 3 列的矩阵,每行每隔一个元素取一个。下一行使用偏移 6,继续每隔一个元素取一个。程序这一部分的输出如下:
+
+\begin{shell}
+mdspan of 4 rows:
+  1 3 5
+  7 9 11
+  13 15 17
+  19 21 23
+\end{shell}
+
+之后,我们尝试构造一个布局相同、但尽可能多取行的映射。为此需要做一点计算。由于每行先跨越 6 个元素,我们除以 6。再加 1,是因为最后一行 5 个元素就足够:
+
+\begin{cpp}
+std::layout_stride::mapping map2nd3{std::extents{(vec.size()+1) / 6, 3},
+                                            std::array{6, 2}};
+\end{cpp}
+
+可以询问一个映射需要多少元素,并据此确保容量合适:
+
+\begin{cpp}
+std::println("required size: {}", map2nd3.required_span_size());
+\end{cpp}
+
+对于算出的 13 行,这会打印:
+
+\begin{shell}
+required size: 77
+\end{shell}
+
+最后,我们用数据指针和映射初始化一个新的 mdspan,并把它赋给已有的 mdspan \inlcpp{mds}:
+
+\begin{cpp}
+mds = std::mdspan{vec.data(), map2nd3};
+\end{cpp}
+
+该赋值没有问题,因为我们仍然是一个带动态 extents、元素为 \inlcpp{int} 的二维 mdspan。
+
+剩余输出如下:
+
+\begin{shell}
+mdspan of 13 rows:
+  1 3 5
+  7 9 11
+  13 15 17
+  ...
+  73 75 77
+\end{shell}
+
+这样的步长布局也可以映射到一维数组每隔第三个元素(\inlcpp{std::span} 不支持的功能):
+
+\begin{cpp}
+// every 3rd element of one dimension:
+std::mdspan mds{arr.data(),
+                std::layout_stride::mapping{std::extents{(arr.size()+2)/3},
+                                            std::array{3}}};
+\end{cpp}
+
+稍后还会看到其他步长布局映射。
+
+\mySamllsection{子集重叠或负偏移导致的未定义行为}
+
+标准步长布局有一些重要的前置条件。其中之一是元素不得重叠。步长布局必须只把每个底层元素映射到恰好一组索引组合。
+
+这意味着下面的布局具有未定义行为:
+
+\filename{mdspan/mdspanstrideUB1.cpp}
+
+\begin{cpp}
+#include <vector>
+#include <mdspan>
+#include "print2d.hpp"
+
+int main()
+{
+  std::vector vec{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+
+  // stride layout with overlaps => UNDEFINED BEHAVIOR:
+  std::mdspan mds{vec.data(),
+                  std::layout_stride::mapping{std::extents{4, 5},
+                                              std::array{1, 2}}};
+  print2D(mds);
+}
+\end{cpp}
+
+程序看起来能工作,因为它只读取元素:
+
+\begin{shell}
+mdspan of 4 rows:
+  1 3 5 7 9
+  2 4 6 8 10
+  3 5 7 9 11
+  4 6 8 10 12
+\end{shell}
+
+然而,使用这样的步长布局是不允许的,因为遍历所有元素会多次访问某些元素。步长布局映射唯一的保证被破坏了(见映射成员 \inlcpp{is_unique()}):
+
+\begin{cpp}
+mds.mapping().is_unique()        // 虽然已被破坏,仍会返回 true
+\end{cpp}
+
+负数值的偏移同样具有未定义行为:
+
+\filename{mdspan/mdspanstrideUB2.cpp}
+
+\begin{cpp}
+#include <vector>
+#include <mdspan>
+#include "print2d.hpp"
+
+int main()
+{
+  std::vector vec{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+
+  // stride layout negative offsets => UNDEFINED BEHAVIOR:
+  std::mdspan mds{vec.data()+2,
+                  std::layout_stride::mapping{std::extents{vec.size()/3, 3},
+                                              std::array{3, -1}}};
+  print2D(mds);
+}
+\end{cpp}
+
+这些限制的原因是:在使用写访问时可能出现问题。因此,一般规定步长布局不允许非唯一映射和负偏移。\footnote{感谢 Mark Hoemmen 与 Tomasz Kaminski 指出这一点。} 所有前置条件的细节,见关于非法步长布局的详细章节。

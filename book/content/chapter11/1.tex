@@ -1,0 +1,302 @@
+% 原文标题: 11.1 Example of Using a std::stacktrace
+
+先看几个示例,了解 \inlcpp{std::stacktrace} 的基本用法。
+
+\mySubsubsection{11.1.1}{创建并打印 std::stacktrace}
+
+要理解 stacktrace 的基本接口,考虑下面的程序:
+
+\filename{lib/stacktrace1.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <array>
+#include <stacktrace>
+
+bool find(const auto& coll, int idx)
+{
+  try {
+    for (auto i = 0uz; i <= coll.size(); ++i) {
+      if (coll.at(i) == idx) return true;
+    }
+  }
+  catch (const std::exception&) {
+    // create stacktrace:
+    std::stacktrace st = std::stacktrace::current();
+
+    // print the stacktrace as a whole:
+    std::cout << "STACKTRACE: \n" << st << '\n';
+  }
+  return false;
+}
+
+void callTest()
+{
+  std::array arr{47, 11};
+
+  auto arrHas = [&arr] (int i) {
+    return find(arr, i);
+  };
+
+  std::cout << (arrHas(42) ? "found 42\n" : "no 42\n");
+}
+
+int main()
+{
+  callTest();
+}
+\end{cpp}
+
+在 \inlcpp{find()} 中,我们迭代得太远,以致把索引传给 \inlcpp{at()} 时抛出了异常:
+
+\begin{cpp}
+bool find(const auto& coll, int idx)
+{
+  ...
+  for (auto i = 0uz; i <= coll.size(); ++i) {
+    ... coll.at(i) ...
+  }
+  ...
+}
+\end{cpp}
+
+捕获异常后,我们按如下方式创建一个 stacktrace:
+
+\begin{cpp}
+// create stacktrace:
+std::stacktrace st = std::stacktrace::current();
+\end{cpp}
+
+这会初始化一个 \inlcpp{std::stacktrace} 类型的对象。作为 stacktrace 的第一个简单应用,我们把它整体打印出来:
+
+\begin{cpp}
+// print stacktrace as a whole:
+std::cout << "STACKTRACE: \n" << st << '\n';
+\end{cpp}
+
+同样的事情也可以用格式化输出函数 \inlcpp{std::format()} 或 \inlcpp{std::println()} 完成:
+
+\begin{cpp}
+std::cout << std::format("STACKTRACE: \n{}\n", st);
+std::println("STACKTRACE: \n{}", st);
+\end{cpp}
+
+stacktrace 高度依赖平台:
+
+\begin{itemize}
+\item
+各条 stacktrace 条目的格式可能各不相同。
+
+\item
+所需的符号信息可能存在,也可能已被剥离。
+
+\item
+究竟哪些条目环绕在源码条目周围(即调用 \inlcpp{main()} 的细节),也是平台相关的。
+\end{itemize}
+
+下面是来自不同平台的几种可能输出。第一种来自 gcc 15.2:
+
+\begin{shell}
+STACKTRACE:
+ 0# bool find< ... >(std::array<int, 2ul> const&, int) at ... /stacktrace1.cpp:14
+ 1# operator() at ... /stacktrace1.cpp:27
+ 2# callTest() at ... /stacktrace1.cpp:30
+ 3# main at ... /stacktrace1.cpp:35
+ 4#      at :0
+ 5# __libc_start_main at :0
+ 6# _start at :0
+ 7#
+\end{shell}
+
+程序的各条目含义如下:
+
+\begin{itemize}
+\item
+条目 \#3 是 \inlcpp{main()}。
+
+\item
+条目 \#2 是函数 \inlcpp{callTest()}。
+
+\item
+条目 \#1 是 lambda \inlcpp{hasArr} 的函数调用运算符。
+
+\item
+条目 \#0 是创建 stacktrace 所在的函数 \inlcpp{find()};第 14 行是调用 \inlcpp{std::stacktrace::current()} 的那一行。
+
+\item
+此外,还能看到平台为调用 \inlcpp{main()} 而使用的内部条目。
+\end{itemize}
+
+下面是同一程序在使用 Visual C++ 的平台上得到的另一份简化输出:
+
+\begin{shell}
+0> ... \stacktrace1.cpp(14): output_s!'find'::'1'::catch$4+0x27
+1> VCRUNTIME140_1!_CxxFrameHandler4+0x200
+2> VCRUNTIME140_1+0x258F
+3> ntdll!RtlCaptureContext2+0x4A6
+4> ... \stacktrace1.cpp(9): output_s!find<std::array<int,2>>+0x45
+5> ... \stacktrace1.cpp(28): output_s!callTest::2::<lambda_1>::operator()+0x1E
+6> ... \stacktrace1.cpp(30): output_s!callTest+0x4D
+7> ... \stacktrace1.cpp(35): output_s!main+0x9
+8> ... \vctools\crt\ ... \exe_common.inl(288): output_s!__scrt_common_main_seh+0x10F
+9> KERNEL32!BaseThreadInitThunk+0x10
+10> ntdll!RtlUserThreadStart+0x2B
+\end{shell}
+
+要让该特性在可执行程序中保留必要信息,各平台可能需要特殊的编译器和/或链接器选项。
+
+\mySubsubsection{11.1.2}{遍历 std::stacktrace 的条目}
+
+在内部,\inlcpp{std::stacktrace} 类型的对象持有一个由 \inlcpp{std::stacktrace_entry} 类型条目组成的 \inlcpp{std::vector<>}。你可以通过下列方式遍历这些条目:
+
+\begin{itemize}
+\item
+运算符 \inlcpp{[]} 或 \inlcpp{at()}。
+
+\item
+用 \inlcpp{begin()} 或 \inlcpp{cbegin()} 创建的 \inlcpp{const_iterator},遍历到 \inlcpp{end()} 或 \inlcpp{cend()}。
+
+\item
+用 \inlcpp{rbegin()} 或 \inlcpp{crbegin()} 创建的 \inlcpp{const_reverse_iterator},遍历到 \inlcpp{rend()} 或 \inlcpp{crend()}。
+\end{itemize}
+
+最简单的遍历方式是使用基于范围的 \inlcpp{for} 循环:
+
+\begin{cpp}
+for (const std::stacktrace_entry& entry : st) {
+  std::println(" {}", entry);
+}
+\end{cpp}
+
+也可以像下面这样用索引遍历:
+
+\begin{cpp}
+for (decltype(st.size()) i = 0; i < st.size(); ++i) {
+  std::println(" {}", st[i]);
+}
+\end{cpp}
+
+stacktrace 大小的类型由实现定义(有些平台使用 \inlcpp{unsigned short})。因此我们用 \inlcpp{decltype} 声明 \inlcpp{i},以避免在使用索引运算符时可能出现的警告。
+
+一个 \inlcpp{std::stacktrace_entry} 提供以下信息:
+
+\begin{itemize}
+\item
+\inlcpp{description()},一个描述该条目的 \inlcpp{std::string}。
+
+\item
+\inlcpp{source_file()},一个给出该条目源文件名的 \inlcpp{std::string}。
+
+\item
+\inlcpp{source_line()},一个给出该条目在源文件中行号的 \inlcpp{std::uint_least32_t}。
+\end{itemize}
+
+某些条目可能不具备这些信息。此时字符串为空,行号为 0。在所有情况下,你对 stacktrace 条目都只有读访问权限。
+
+下面是对一个 stacktrace 中与源文件相关的所有条目的简单遍历(完整示例见 \code{lib/stacktrace2.cpp}):
+
+\begin{cpp}
+// iterate over all entries of the stacktrace:
+for (const std::stacktrace_entry& entry : st) {
+  if (!entry.source_file().empty()) {
+    std::println(" {}\n     at {}, line {}", entry.description(),
+                                             entry.source_file(),
+                                             entry.source_line());
+  }
+}
+\end{cpp}
+
+该 stacktrace 的一种可能输出如下:
+
+\begin{shell}
+bool find<std::array<int, 2ul>>(std::array<int, 2ul> const&, int)
+  at ... /stacktrace2.cpp, line 15
+operator()
+  at ... /stacktrace2.cpp, line 35
+callTest()
+  at ... /stacktrace2.cpp, line 38
+main
+  at ... /stacktrace2.cpp, line 43
+\end{shell}
+
+\mySubsubsection{11.1.3}{打印 std::stacktrace 对象的辅助函数}
+
+借助下面这个便利函数,可以改进 stacktrace 的打印效果:
+
+\filename{lib/printstacktrace.hpp}
+
+\begin{cpp}
+#include <print>
+#include <stacktrace>
+#include <regex>
+
+void printStacktrace(const std::stacktrace& st)
+{
+  for (const std::stacktrace_entry& entry : st) {
+    auto file = entry.source_file();    // std::string
+    if (!file.empty()) {
+      auto line = entry.source_line(); // std::string
+      auto desc = entry.description(); // std::string
+      // strip Windows entries like "output_s!main+0x15"
+      if (desc.starts_with("output_s!")) {
+        static std::regex reg{"output_s!(.*)[+]0x([[:xdigit:]]*)"};
+        desc = std::regex_replace(desc, reg, "$1");
+      }
+      std::println("{:25}\n line {} in {}", desc, line, file);
+    }
+  }
+  std::println("");
+}
+\end{cpp}
+
+该函数让我们可以按如下方式处理一个 stacktrace(完整示例见 \code{lib/stacktrace3.cpp}):
+
+\begin{cpp}
+// create stacktrace:
+std::stacktrace st = std::stacktrace::current();
+...
+// print the stacktrace:
+printStacktrace(st);
+\end{cpp}
+
+此时,在 gcc 下输出可能如下:
+
+\begin{shell}
+bool find<std::array<int, 2ul>>(std::array<int, 2ul> const&, int)
+  line 15 in ... /stacktrace3.cpp
+operator()
+  line 28 in ... /stacktrace3.cpp
+callTest()
+  line 31 in ... /stacktrace3.cpp
+main
+  line 36 in ... /stacktrace3.cpp
+\end{shell}
+
+而在 Visual C++ 下则类似于:
+
+\begin{shell}
+find<std::array<int,2>>::1::catch$1
+  line 15 in ... \stacktrace3.cpp
+find<std::array<int,2>>
+  line 10 in ... \stacktrace3.cpp
+callTest::2::<lambda_1>::operator()
+  line 29 in ... \stacktrace3.cpp
+callTest
+  line 31 in ... \stacktrace3.cpp
+main
+  line 36 in ... \stacktrace3.cpp
+__scrt_common_main_seh
+  line 288 in ... \vctools\crt\ ... \exe_common.inl
+\end{shell}
+
+\mySubsubsection{11.1.4}{在实践中使用 std::stacktrace}
+
+要使用 \inlcpp{std::stacktrace},需要平台、编译器和链接器的支持。stacktrace 条目必须存在,且符号名称不应被剥离。此外,某些平台还需要为该特性提供特定库。就目前所知:
+
+\begin{itemize}
+\item
+对于某些版本的 GCC,需要使用 \code{-lstdc++exp} 或 \code{-lstdc++\_libbacktrace} 才能使用 \inlcpp{std::stacktrace} 类型。
+
+\item
+Visual C++ 需要保留符号表的支持,目前通过 \code{/Zi}、\code{/ZI} 或 \code{/Z7} 完成。
+\end{itemize}

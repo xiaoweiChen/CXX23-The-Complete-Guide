@@ -1,0 +1,217 @@
+% 原文标题: 22.4 if consteval
+
+C++23 引入了一种新的控制结构,用于区分函数在编译期求值和运行期求值时的实现。
+
+\mySubsubsection{22.4.1}{使用 if consteval}
+
+考虑下面的示例:
+
+\filename{lang/ifconsteval1.cpp}
+
+\begin{cpp}
+#include <iostream>
+
+constexpr int foo()
+{
+  if consteval {
+    return 42; // 编译期行为
+  }
+  else {
+    return 72; // 运行期行为
+  }
+}
+
+int main()
+{
+  int x = foo();                 // 运行期上下文
+  constexpr int c = foo();       // 编译期上下文
+
+    std::cout << "x: " << x << '\n';
+    std::cout << "c: " << c << '\n';
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+x: 72
+c: 42
+\end{shell}
+
+在程序中,我们把 \inlcpp{foo()} 声明为 constexpr 函数,这意味着既可以在编译期上下文调用它,也可以在运行期上下文调用它。借助 if consteval,我们为这两种场景实现不同行为:
+
+\begin{cpp}
+if consteval {
+  return 42; // 编译期行为
+}
+else {
+  return 72; // 运行期行为
+}
+\end{cpp}
+
+当初始化一个 int 时,我们处于运行期上下文,因此 x 得到值 72:
+
+\begin{cpp}
+int x = foo();                  // 运行期上下文 => 72
+\end{cpp}
+
+当初始化一个 constexpr int 时,我们处于编译期上下文,因此 c 得到值 42:
+
+\begin{cpp}
+constexpr int c = foo(); // 编译期上下文 => 42
+\end{cpp}
+
+else 部分是可选的。注意,if consteval 分支以及 else 分支(如果有)两侧的花括号是强制性的,因为我们没有用于结束条件的圆括号。
+
+\mySubsubsection{22.4.2}{if consteval 的使用场景}
+
+if consteval 的主要使用场景,是在合法的编译期代码与在编译期并不合法的运行期代码之间切换。例如:
+
+\begin{cpp}
+constexpr int len(const char* s) {
+  if consteval {
+     int idx;                   // 对编译期友好的代码
+     for (idx = 0; s[idx] != '\0'; ++idx) { }
+     return idx;
+  }
+  else {
+     return std::strlen(s); // 运行期使用的代码
+  }
+}
+\end{cpp}
+
+由于 \inlcpp{std::strlen()} 这样的 C 函数只能在运行期使用,这个函数在编译期切换到可用于编译期计算的语句。
+
+另一个使用场景,是从 constexpr 函数调用纯编译期函数(用 consteval 声明)。例如:
+
+\begin{cpp}
+consteval int compileTimeLen(const char* s) {
+  int idx;                    // 对编译期友好的代码
+  for (idx = 0; s[idx] != '\0'; ++idx) { }
+  return idx;
+}
+
+if consteval {
+  process(compileTimeLen(cStr));
+}
+else {
+  process(std::strlen(cStr));
+}
+\end{cpp}
+
+\mySamllsection{取代 std::is\_constant\_evaluated()}
+
+C++20 在标准库中引入了一个类似特性:\inlcpp{std::is_constant_evaluated()}。然而,事实表明,对于上面的使用场景,该函数无法使用或效果不佳:
+
+\begin{itemize}
+\item
+\inlcpp{std::is_constant_evaluated()} 令人困惑,因为这是一个编译期检查,不能与 \inlcpp{if constexpr} 配合使用:
+\begin{cpp}
+if constexpr (std::is_constant_evaluated()) ... // 糟糕:始终为 true
+if (std::is_constant_evaluated()) ...                     // 正确(但令人困惑)
+\end{cpp}
+
+\item
+\inlcpp{std::is_constant_evaluated()} 不能切换到编译期上下文,因此不能用于调用 consteval 函数:
+\begin{cpp}
+if (std::is_constant_evaluated()) {
+  process(compileTimeLen(cStr));                     // 错误
+}
+\end{cpp}
+\end{itemize}
+
+因此,不应再使用 \inlcpp{std::is_constant_evaluated()}(它很可能很快会被废弃)。
+
+\mySubsubsection{22.4.3}{运行期上下文与编译期上下文}
+
+当初始化一个运行期值时,我们处于运行期上下文。当我们初始化一个编译期值(用 constexpr 或 constinit 声明)、把一个值作为模板参数传入、初始化一个枚举值,或指定一个 case 标签时,我们处于编译期上下文。
+
+初始化静态值时,我们也处于编译期上下文。例如,静态 int 的初始化也是编译期初始化:
+
+\begin{cpp}
+static int sx = foo();         // 编译期上下文 => 42
+\end{cpp}
+
+就连 const int 的初始化也是编译期初始化:
+
+\begin{cpp}
+const int cx = foo();           // 编译期上下文 => 42
+\end{cpp}
+
+不过,后一种情况只是因为我们初始化的是整数值。对于其他类型,不带 constexpr 的 const 对象初始化属于运行期初始化。例如,考虑下面的程序:
+
+\filename{lang/ifconsteval2.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <string_view>
+
+constexpr const char* foo()
+{
+  if consteval {
+    return "compile-time"; // 编译期行为
+  }
+  else {
+    return "runtime";       // 运行期行为
+      }
+}
+
+int main()
+{
+  std::string_view x = foo();                           // 运行期上下文
+  constexpr std::string_view c = foo();                 // 编译期上下文
+
+    std::cout << "string_view:           " << x << '\n';
+    std::cout << "constexpr string_view: " << c << '\n';
+
+    static std::string_view sx = foo();                 // 编译期上下文
+    const std::string_view cx = foo();                  // 运行期上下文
+
+
+    std::cout << "static string_view:              " << sx << '\n';
+    std::cout << "const string_view:               " << cx << '\n';
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+string_view:           runtime
+constexpr string_view: compile-time
+static string_view:    compile-time
+const string_view:     runtime
+\end{shell}
+
+在既未用 constexpr 也未用 consteval 声明的纯运行期函数内部,条件 if consteval 始终为 false,因此使用它通常没有意义。
+
+在用 consteval 声明的纯编译期函数内部,条件 if consteval 始终为 true,因此使用它通常也没有意义。
+
+注意,lambda 自 C++17 起默认为 constexpr,因此在 lambda 内部使用 if consteval 可能是有意义的。
+
+\mySubsubsection{22.4.4}{使用 if ! consteval}
+
+借助 if ! consteval,可以反转条件。下面这样的代码:
+
+\begin{cpp}
+if ! consteval {
+  return "runtime";          // 运行期行为
+}
+\end{cpp}
+
+等价于下面的代码:
+
+\begin{cpp}
+if consteval {
+}
+else {
+  return "runtime";             // 运行期行为
+}
+\end{cpp}
+
+除了 \inlcpp{!},也可以使用关键字 \inlcpp{not}:
+
+\begin{cpp}
+if not consteval {
+   return "runtime";            // 运行期行为
+}
+\end{cpp}

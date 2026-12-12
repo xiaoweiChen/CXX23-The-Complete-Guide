@@ -1,0 +1,157 @@
+% 原文标题: 17.3 std::generator<> Coroutines with Parameters
+
+可以向协程传递参数。为此,可以像声明其他函数一样声明参数。不过需要特别小心。
+
+考虑 \inlcpp{fibonacci()} 协程的一个版本,它生成有限的数字序列,并由调用方指定可以生成多少个值:
+
+\filename{coro/fibo3.hpp}
+
+\begin{cpp}
+#include <utility>
+#include <generator>
+
+std::generator<long> fibonacci(int num)
+{
+  // 前两个数为 1:
+  long a = 1;
+  long b = 1;
+  co_yield a;               // 以第一个数挂起
+  co_yield b;               // 以第二个数挂起
+
+  // 对其余 num-2 个前两数之和循环:
+  for (int i = 2; i < num; ++i) {
+    auto sum = a + b;
+    co_yield sum;          // 以前两数之和挂起
+    a = std::exchange(b, sum);
+  }
+}
+\end{cpp}
+
+现在,协程的调用方可以指定(至多)按需生成多少个斐波那契数。例如:
+
+\filename{coro/fibo3main.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <print>
+#include "fibo3.hpp"
+
+int main()
+{
+  // 20 个斐波那契数的序列:
+  for (auto val : fibonacci(20)) {
+    std::cout << val << ' ';
+  }
+  std::cout << '\n';
+
+  // 15 个斐波那契数的序列:
+  std::println("{}", fibonacci(15));
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+1 1 2 3 5 8 13 21 34 55 89 144 233 377 610 987 1597 2584 4181 6765
+[1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610]
+\end{shell}
+
+\mySubsubsection{17.3.1}{不要按引用接收协程参数}
+
+声明协程参数时必须特别小心:按引用传参极其脆弱,是大量问题的根源。
+
+考虑下面的协程声明,它把要生成的数字个数声明为 \inlcpp{const&}:
+
+\filename{coro/fibo4.hpp}
+
+\begin{cpp}
+#include <utility>
+#include <generator>
+
+std::generator<long> fibonacci(const int& num)                   // OOPS: 按引用传递
+{
+  // 前两个数为 1:
+  long a = 1;
+  long b = 1;
+  co_yield a;               // 以第一个数挂起
+  co_yield b;               // 以第二个数挂起
+
+  // 对其余 num-2 个前两数之和循环:
+  for (int i = 2; i < num; ++i) {
+    auto sum = a + b;
+    co_yield sum;          // 以前两数之和挂起
+    a = std::exchange(b, sum);
+  }
+}
+\end{cpp}
+
+在范围 for 循环内部初始化协程时,一切正常:
+
+\filename{coro/fibo4main.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <print>
+#include "fibo4.hpp"
+
+int main()
+{
+  // 20 个斐波那契数的序列:
+  for (auto val : fibonacci(20)) {
+    std::cout << val << ' ';
+  }
+  std::cout << '\n';
+}
+\end{cpp}
+
+然而,如果把协程的初始化移到范围 for 循环之外,并加入额外代码(例如初始化第二个协程),就可能突然导致致命的运行时错误:
+
+\filename{coro/fibo4error.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <string>
+#include "fibo4.hpp"
+
+int main()
+{
+  auto coro = fibonacci(20);                  // 初始化协程
+
+  // 只是一些不应对 coro 产生影响的其他内容:
+  std::string s{"impact"};
+  auto coro2 = fibonacci(7);                 // 可能影响 coro 的行为
+
+  // 遍历协程的值:
+  for (auto val : coro) {
+    std::cout << val << ' ';
+  }
+  std::cout << '\n';
+}
+\end{cpp}
+
+在某个平台上,生成 20 个数的协程序列可能突然在 7 个数后停止:
+
+\begin{shell}
+1 1 2 3 5 8 13
+\end{shell}
+
+在另一个平台上,程序可能打印出无限的值序列(伴随溢出):
+
+\begin{shell}
+1 1 2 3 5 8 13 21 34 55 89 144 233 377 610 987 1597 2584 4181 6765 10946 17711 28657
+ 46368 75025 121393 196418 317811 514229 832040 1346269 2178309 3524578 5702887 9227465
+ 14930352 24157817 39088169 63245986 102334155 165580141 267914296 433494437 701408733
+ 1134903170 1836311903 2971215073 4807526976 7778742049 12586269025 20365011074 ...
+\end{shell}
+
+产生这种行为的原因是:与普通函数不同,参数的生命周期可能超出执行调用的语句的生命周期。调用:
+
+\begin{cpp}
+auto coro = fibonacci(20);           // 初始化协程
+\end{cpp}
+
+时,20 成为一个临时对象(右值),引用参数 \inlcpp{num} 指向它。协程在其内部状态中原样保存该参数(即保存为引用)。然而,在初始化协程的语句结束时,\inlcpp{num} 所引用的临时 \inlcpp{int} 被销毁。之后协程启动或恢复时,\inlcpp{num} 因此指向的是现在已被挪作他用的内存。取决于那时那里存放了什么,会出现不同的后果。
+
+因此,上述程序具有未定义行为。为避免这类影响,应始终按值传递协程参数。注意,有些类型即使按值传递也具有引用语义(\inlcpp{string_view}、\inlcpp{mdspan} 等)。如果按值传递的性能代价过高,应确保被引用的对象在已启动协程的整个生命周期内都存在。
+
+在范围 for 循环内启动生成器/协程时,按引用向协程传参之所以能正常工作,是 C++23 对范围 for 循环所做修复的一个副作用:用于创建循环所遍历范围的临时对象,现在会被保留到循环结束(在此处即协程结束)。按引用向协程传参过于脆弱,不应普遍采用。

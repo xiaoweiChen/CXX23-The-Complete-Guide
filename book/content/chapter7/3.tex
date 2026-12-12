@@ -1,0 +1,92 @@
+% 原文标题: 7.3 Explicit Object Parameters for Lambdas
+
+把 this 推导为显式对象参数这一能力,附带带来一个效果:它让程序员可以在 lambda 体内处理 lambda 自身的类型。这既可以用于定义递归 lambda(如下所述),也可以用于移动捕获(稍后介绍)。
+
+\mySubsubsection{7.3.1}{递归 Lambda}
+
+请记住,lambda 只是一种便捷的方式,用来定义函数对象:把函数调用操作符 \inlcpp{operator()} 作为成员函数,函数体就是 lambda 的主体。通过把表示该 lambda 的对象设为一个具名参数,我们就在 lambda 定义内部得到了一个可供使用的名字。
+
+考虑下面这个试图定义递归 lambda 来计算第 n 个 Fibonacci 数的示例:
+
+\begin{cpp}
+auto fib = [] (int n) {
+  if (n <= 1) return 1;                // first two Fibonacci numbers are 1 and 1
+  return fib(n - 1) + fib(n - 2); // ERROR: fib() not known here
+};
+\end{cpp}
+
+注意,在 lambda 被用来初始化 \inlcpp{fib} 之前,定义 lambda 的代码只有下面这些:
+
+\begin{cpp}
+[] (int n) {
+  if (n <= 1) return 1;                // first two Fibonacci numbers are 1 and 1
+  return fib(n - 1) + fib(n - 2); // ERROR: fib() not known here
+};
+\end{cpp}
+
+这段代码无法编译,因为在 lambda 定义内部使用了名字 \inlcpp{fib},而它此时还没有定义。这个名字要在 lambda 被完整定义之后才引入:
+
+\begin{cpp}
+auto fib = [] (int n) {
+  ...
+};
+\end{cpp}
+
+通常的变通做法是使用 \inlcpp{std::function<>},以便为 lambda 前向声明一个名字:
+
+\begin{cpp}
+std::function<int(int)> fib;        // declare a name for the lambda
+
+fib = [&](int n) {               // initialize the name with the lambda
+  if (n <= 1) return 1;                   // first two Fibonacci numbers are 1 and 1
+  return fib(n - 1) + fib(n - 2); // OK
+};
+\end{cpp}
+
+这个方案的问题在于,\inlcpp{fib} 是一个包装类型,而不是 lambda 的确切类型。
+
+有了把 this 推导为显式对象参数的能力,我们就可以借助对象参数进行递归调用:
+
+\begin{cpp}
+auto fib = [] (this auto self, int n) {
+  if (n <= 1) return 1;                   // first two Fibonacci numbers are 1 and 1
+  return self(n - 1) + self(n - 2); // OK
+};
+\end{cpp}
+
+由于 \inlcpp{self} 在 lambda 内部被声明为调用成员操作符所针对的对象,因此可以用 \inlcpp{self} 递归地为它调用 \inlcpp{operator()}:
+
+\begin{cpp}
+[] (this auto self, int n) {
+  ...
+  return self(n - 1) + self(n - 2); // call self.operator() twice
+};
+\end{cpp}
+
+完整示例如下:
+
+\filename{lang/lambdarec.cpp}
+
+\begin{cpp}
+#include <print>
+
+int main()
+{
+  auto fib = [](this auto self, int n) {
+               if (n <= 1) return 1; // we start with 1 and 1
+               return self(n - 1) + self(n - 2);
+             };
+
+  for (int n : {8, 12, 16}) {
+    std::println("the {:2}-th Fibonacci number is {:4}", n, fib(n));
+  }
+}
+\end{cpp}
+
+程序的输出如下:
+
+\begin{shell}
+the 8-th Fibonacci number is    34
+the 12-th Fibonacci number is 233
+the 16-th Fibonacci number is 1597
+\end{shell}

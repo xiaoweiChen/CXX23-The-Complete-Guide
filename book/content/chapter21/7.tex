@@ -1,0 +1,666 @@
+% 原文标题: 21.7 Flat Maps and Flat Multimaps in Detail
+
+本节记录扁平映射和扁平多重映射 API 的全部细节。
+
+\mySubsubsection{21.7.1}{声明扁平映射和多重映射}
+
+要使用扁平映射或多重映射,必须包含头文件
+
+\begin{cpp}
+#include <flat_map>
+\end{cpp}
+
+其中,这些类型在命名空间 \inlcpp{std} 内定义为类模板:
+
+\begin{cpp}
+namespace std {
+   template<typename Key, typename T,
+            typename Compare = less<Key>,
+            typename KeyContainer = vector<Key>,
+            typename MappedContainer = vector<T>>
+    class flat_map;
+
+   template<typename Key, typename T,
+            typename Compare = less<Key>,
+            typename KeyContainer = vector<Key>,
+            typename MappedContainer = vector<T>>
+    class flat_multimap;
+}
+\end{cpp}
+
+前三个模板参数与相应的关联容器相同:
+
+\begin{itemize}
+\item
+第一个模板参数是元素键的类型。
+
+\item
+第二个模板参数是元素关联值的类型。
+
+\item
+可选的第三个模板参数定义排序准则。
+
+\item
+可选的第四、第五个模板参数定义保存键和值的底层容器类型。
+\end{itemize}
+
+映射和多重映射的元素可以是满足以下要求的任意类型 Key 和 T:
+
+\begin{itemize}
+\item
+键和值都必须可移动。
+
+\item
+键必须能用排序准则比较。不过,不必满足概念 \inlcpp{std::sortable};支持 \inlcpp{operator <} 即可。
+\end{itemize}
+
+基于元素类型,定义了以下成员:
+
+\begin{itemize}
+\item
+类型 \inlcpp{value_type} 为: \inlcpp{pair<Key, T>}
+(与映射不同,映射的值类型中键是 const。)
+
+\item
+类型 \inlcpp{reference} 为: \inlcpp{pair<const Key&, T&>}
+(与映射不同,映射中引用的是整个 pair。)
+\end{itemize}
+
+排序准则必须定义“严格弱序”。元素按键排序,因此值不影响元素次序。排序准则也用于检查等价性:即如果两个键互不为小于关系,则二者相等。
+
+如果没有传入特殊排序准则,则使用默认准则 \inlcpp{less<>}。函数对象 \inlcpp{less<>} 通过用 \inlcpp{operator <} 比较元素来排序。
+
+对于多重映射,等价键元素的顺序是随机但稳定的。因此,插入和删除会保持等价元素的相对次序。
+
+底层容器必须是支持随机访问的顺序容器(例如支持 \inlcpp{push_back()} 和下标运算符)。支持类型 \inlcpp{std::vector} 和 \inlcpp{std::deque};不支持类型 \inlcpp{std::list} 或 \inlcpp{std::vector<bool>}。两侧可以使用不同类型。
+
+扁平映射没有分配器的模板参数。不过,你可以为底层容器指定分配器类型来使用分配器。
+
+\mySubsubsection{21.7.2}{扁平映射和多重映射的操作}
+
+本小节详细讨论扁平映射和多重映射的操作。
+
+\mySamllsection{创建、拷贝与销毁}
+
+表 21.9 列出了映射和多重映射的构造函数与析构函数。
+
+下面是一些可能的初始化示例(见 \filename{flat/flatmapinit.cpp}):
+
+\begin{cpp}
+// 从初始化列表初始化:
+std::flat_map<std::string, double> fm1{{"Kiev", 3.0}, {"Tokyo", 36.9},
+                                       {"Berlin", 3.9}, {"Rio", 6.8}};
+std::println("fm1:   {}\n", fm1);
+
+// 从范围/视图初始化:
+std::vector<std::string> names{"tic", "tac", "toe"};
+std::println("names: {}", names);
+std::flat_map<int, std::string> fm2{std::from_range,
+                                    names | std::views::enumerate};
+std::println("fm2:   {}\n", fm2);
+
+// 用两个容器初始化(一个存键,一个存值):
+std::vector vals{1.1, 2.2, 3.3};
+std::println("vals: {}", vals);
+std::flat_map fm3{names, vals};                                          // 正确:大小相同
+std::println("fm3:   {}\n", fm3);
+
+// 用降序排序准则初始化:
+std::flat_map<int, std::string, std::greater<>>
+       fm4{std::from_range, names | std::views::enumerate};
+std::println("fm4:   {}\n", fm4);
+
+// 用已经有序的范围初始化:
+std::ranges::sort(names);
+std::flat_map fm5{std::sorted_unique, names, vals};                      // 正确:已排序
+std::println("fm5:   {}", fm5);
+\end{cpp}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{fmap c} & 默认构造;创建一个空的扁平映射/多重映射 \\
+\code{fmap c\{op\}} & 创建使用 op 作为排序准则的空扁平映射/多重映射 \\
+\code{fmap c\{c2\}} & 拷贝构造;创建另一个同类型扁平映射/多重映射的拷贝(拷贝所有元素) \\
+\code{fmap c\{rv\}} & 移动构造;创建同类型的新扁平映射/多重映射,取右值 rv 的内容 \\
+\code{fmap c\{std::from\_range, rg\}} & 用范围 rg 的元素初始化扁平映射/多重映射(见 \code{std::from\_range}) \\
+\code{fmap c\{std::from\_range, rg, op\}} & 用排序准则 op、由范围 rg 的元素初始化扁平映射/多重映射(见 \code{std::from\_range}) \\
+\code{fmap c\{beg, end\}} & 用公共范围 [beg,end) 的元素初始化扁平映射/多重映射 \\
+\code{fmap c\{beg, end, op\}} & 用排序准则 op、由范围 [beg,end) 的元素初始化扁平映射/多重映射 \\
+\code{fmap c\{sorttag, beg, end\}} & 用已排序公共范围 [beg,end) 的元素初始化扁平映射/多重映射 \\
+\code{fmap c\{sorttag, beg, end, op\}} & 用排序准则 op、由已排序范围 [beg,end) 的元素初始化扁平映射/多重映射 \\
+\code{fmap c\{initlist\}} & 用初始化列表 initlist 的元素初始化扁平映射/多重映射 \\
+\code{fmap c\{initlist, op\}} & 用排序准则 op、由初始化列表 initlist 的元素初始化扁平映射/多重映射 \\
+\code{fmap c\{sorttag, initlist\}} & 用已排序初始化列表 initlist 的元素初始化扁平映射/多重映射 \\
+\code{fmap c\{sorttag, initlist, op\}} & 用排序准则 op、由已排序初始化列表 initlist 的元素初始化扁平映射/多重映射 \\
+\code{fmap c\{keys, vals\}} & 用容器 keys 和 vals 的元素初始化扁平映射/多重映射 \\
+\code{fmap c\{keys, vals, op\}} & 用排序准则 op、由容器 keys 和 vals 的元素初始化扁平映射/多重映射 \\
+\code{fmap c\{sorttag, keys, vals\}} & 用已排序容器 keys 和 vals 的元素初始化扁平映射/多重映射 \\
+\code{fmap c\{sorttag, keys, vals, op\}} & 用排序准则 op、由已排序容器 keys 和 vals 的元素初始化扁平映射/多重映射 \\
+\code{c.\textasciitilde fmap()} & 析构函数;销毁所有元素并释放内存 \\
+\bottomrule
+\end{longtable}
+
+表 21.9. 扁平映射和扁平多重映射的构造函数与析构函数
+
+程序输出如下:
+
+\begin{shell}
+fm1:     {"Berlin": 3.9, "Kiev": 3, "Rio": 6.8, "Tokyo": 36.9}
+
+names: ["tic", "tac", "toe"]
+fm2:   {0: "tic", 1: "tac", 2: "toe"}
+
+vals:    [1.1, 2.2, 3.3]
+fm3:     {"tac": 2.2, "tic": 1.1, "toe": 3.3}
+
+fm4:     {2: "toe", 1: "tac", 0: "tic"}
+
+fm5:     {"tac": 1.1, "tic": 2.2, "toe": 3.3}
+\end{shell}
+
+我们先向 fm1 传入若干初始键/值对。
+
+fm2 使用新的 \inlcpp{from_range} 构造函数初始化,它允许程序员把一个范围整体传入,并减少陷阱(例如用花括号传入两个迭代器,可能被解释为持有迭代器作为元素)。
+
+如果使用针对传入范围首尾迭代器的构造函数,元素必须是键/值对。这意味着必须确保源范围的元素具有或可转换为类型 \inlcpp{pair<key, value>}。
+
+fm3 用两个底层容器初始化。注意,它们必须大小相同;否则属于未定义行为。
+
+fm4 用具体排序准则初始化。该准则必须是一个与第三个模板参数类型相匹配的函数对象。为避免每次使用时重复繁琐的类型,可以优先使用类型定义:
+
+\begin{cpp}
+using FlatMapStringDouble = std::flat_map<std::string, double,
+                                                     std::greater<std::string>>;
+ ...
+FlatMapStringDouble coll;
+\end{cpp}
+
+通常,排序准则由排序准则类型默认构造。如果没有传入特殊排序准则类型,则使用函数对象 \inlcpp{std::less<>},它用 \inlcpp{operator <} 对元素键排序。注意,排序准则也用于检查同一容器中两个键的等价性(即查找重复键)。
+
+fm5 用一个标签初始化,表明传入的元素已经有序(且无重复)。其确切类型和取值因扁平映射与扁平多重映射而异:
+
+\begin{itemize}
+\item
+对于扁平映射,必须使用 \inlcpp{std::sorted_unique}。
+\item
+对于扁平多重映射,必须使用 \inlcpp{std::sorted_equivalent}。
+\end{itemize}
+
+效果是初始化跳过排序,从而具有线性而非 n-log-n 复杂度。如果声称初始元素有序(且无重复)而实际上并非如此,则为未定义行为。
+
+正如 fm4 和 fm5 的初始化所示,有时可以使用类模板参数推导,从而无需指定元素类型。
+
+所有构造函数也都在末尾带有一个额外的分配器参数。示例参见扁平容器使用分配器的小节。
+
+\mySamllsection{非修改操作}
+
+扁平映射和多重映射提供通常的非修改操作:查询规模相关方面并进行比较的操作。此外,一些特殊操作提供对底层容器的访问(见表 21.10)。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{c.empty()} & 返回容器是否为空(等价于 size()==0,但可能更快) \\
+\code{c.size()} & 返回当前元素数量 \\
+\code{c.max\_size()} & 返回可能的最大元素数量 \\
+\code{c1 == c2} & 返回 c1 是否等于 c2(也用于 !=) \\
+\code{c1 <=> c2} & 对容器 c1 与 c2 做三路比较(用于 <、>、<= 和 >=) \\
+\code{c.keys()} & 返回指向底层键容器的 const 引用 \\
+\code{c.values()} & 返回指向底层值容器的 const 引用 \\
+\code{c.key\_comp()} & 返回比较准则 \\
+\code{c.value\_comp()} & 返回整体元素的比较准则 \\
+\bottomrule
+\end{longtable}
+
+表 21.10. 扁平映射和多重映射的非修改操作
+
+比较只提供给同类型容器。因此,键类型、值类型、排序准则和底层容器类型都必须相同,否则在编译期会发生类型错误。例如:
+
+\begin{cpp}
+std::flat_map<float, std::string> c1; // 排序准则: std::less<>
+std::flat_map<float, std::string, std::greater<float>> c2;
+...
+if (c1 == c2) {                                // 错误:类型不同
+    ...
+}
+\end{cpp}
+
+判断一个容器是否小于另一个容器,通过字典序比较(算法 \inlcpp{lexicographical_compare()})完成。要比较不同类型(排序准则不同)的容器,必须使用比较算法。
+
+\mySamllsection{搜索操作}
+
+扁平映射和扁平多重映射提供通常的搜索成员函数,性能良好,因为由于元素始终有序,它们可以使用二分查找(见表 21.11)。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{c.contains(val)} & 返回是否存在键为 val 的元素 \\
+\code{c.count(val)} & 返回键为 val 的元素数量 \\
+\code{c.find(val)} & 返回第一个键为 val 的元素位置(若未找到则返回 end()) \\
+\code{c.lower\_bound(val)} & 返回键为 val 的元素应插入的第一个位置(第一个键大于等于 val 的元素) \\
+\code{c.upper\_bound(val)} & 返回键为 val 的元素应插入的最后一个位置(第一个键大于 val 的元素) \\
+\code{c.equal\_range(val)} & 返回包含所有键等于 val 元素的范围(即键为 val 的元素应插入的首尾位置) \\
+\bottomrule
+\end{longtable}
+
+表 21.11. 扁平映射和多重映射的搜索操作
+
+成员函数 \inlcpp{find()} 搜索具有相应键的第一个元素,返回其迭代器位置。如果未找到这样的元素,\inlcpp{find()} 返回容器的 \inlcpp{end()}。
+
+不能用成员函数 \inlcpp{find()} 搜索具有某一被映射值的元素。相反,必须使用通用算法(例如 \inlcpp{find_if()} 算法),或编写显式循环。下面是一个简单循环的示例,对每个具有某一值的元素做处理:
+
+\begin{cpp}
+std::flat_multimap<std::string, double> coll;
+...
+  // 对所有具有某一值的元素做处理
+for (const auto& elem : coll) {
+  if (elem.second == value) {
+    process(elem);
+  }
+}
+\end{cpp}
+
+使用 \inlcpp{find_if()} 算法搜索具有某一值的元素,比编写循环更复杂,因为必须提供一个函数对象,把元素的值与某一值比较。
+
+\inlcpp{lower_bound()}、\inlcpp{upper_bound()} 和 \inlcpp{equal_range()} 的行为与映射上一致,返回等于 val 的元素子范围的起点和/或终点。对于扁平映射,该子范围总是没有元素或只有一个元素。
+
+与往常一样,所有这些成员函数也有通用形式,使传入的值可以直接与所有元素比较,而无需将其转换为元素类型(转换可能带来不必要的性能开销)。
+
+\mySamllsection{用迭代器访问元素}
+
+扁平映射和多重映射提供所有通常的迭代器及相应成员函数。表 21.12 列出了映射和多重映射提供的通常迭代器成员函数。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{c.begin()} & 返回指向第一个元素的随机访问迭代器 \\
+\code{c.end()} & 返回指向最后一个元素之后位置的随机访问迭代器 \\
+\code{c.cbegin()} & 返回指向第一个元素的常量随机访问迭代器 \\
+\code{c.cend()} & 返回指向最后一个元素之后位置的常量随机访问迭代器 \\
+\code{c.rbegin()} & 返回指向逆迭代第一个元素的反向迭代器 \\
+\code{c.rend()} & 返回指向逆迭代最后一个元素之后位置的反向迭代器 \\
+\code{c.crbegin()} & 返回指向逆迭代第一个元素的常量反向迭代器 \\
+\code{c.crend()} & 返回指向逆迭代最后一个元素之后位置的常量反向迭代器 \\
+\bottomrule
+\end{longtable}
+
+表 21.12. 扁平映射和多重映射的迭代器操作
+
+注意,与其他关联容器类不同,这些迭代器支持随机访问。因此,可以在需要前后跳转的算法和视图中使用它们。不过要注意,它们引用的是元素的引用类型,因此键值是 const。因此,不能使用对元素排序或以其他方式修改键的算法或视图。
+
+下面是使用基于范围的 for 循环访问元素的示例:
+
+\begin{cpp}
+std::flat_map<std::string, double> coll;
+...
+for (const auto& elem : coll) {
+   std::cout << "key: "      << elem.first << ": "
+              << "value: " << elem.second << '\n';
+}
+\end{cpp}
+
+借助结构化绑定(C++17 引入),也可以把循环写成下面这样:
+
+\begin{cpp}
+for (const auto& [key, val] : coll) {
+   std::cout << "key: "        << key << ": "
+              << "value: " << val << '\n';
+}
+\end{cpp}
+
+使用迭代器的相应代码如下:
+
+\begin{cpp}
+for (auto pos = coll.begin(); pos != coll.end(); ++pos) {
+   std::cout << "key: "       << pos->first << ": "
+              << "value: " << pos->second << '\n';
+}
+\end{cpp}
+
+\mySamllsection{修改键和值}
+
+试图修改键的值会报错:
+
+\begin{cpp}
+elem.first = "hello";          // 编译期错误
+pos->first = "hello";          // 编译期错误
+\end{cpp}
+
+不过,只要 elem 声明为非常量引用、且值类型不是常量,修改元素的值就没有问题:
+
+\begin{cpp}
+elem.second = 13.5;            // 正确
+pos->second = 13.5;            // 正确
+\end{cpp}
+
+注意,与传统映射不同,这里不支持节点句柄。下面这样的代码不被扁平映射支持:
+
+\begin{cpp}
+std::map<int, std::string> m{{1,"mango"}, {2,"papaya"}, {3,"guava"}};
+...
+   // 修改映射元素的键:
+auto nh = m.extract(2);                  // nh 的类型为 decltype(m)::node_type
+nh.key() = 4;
+m.insert(std::move(nh));                 // 移回(不带 move() 会报错)
+\end{cpp}
+
+对于扁平映射和扁平多重映射,必须先删除具有旧键的元素,再插入具有新键值的元素。
+
+\mySamllsection{插入元素}
+
+表 21.13 列出了扁平映射和多重映射用于插入元素的操作。此外,\inlcpp{std::flat_map} 还提供 \inlcpp{operator []} 和 \inlcpp{at()},作为另一种便捷的插入(或更新)元素的方式。
+
+对于扁平多重映射,保证插入操作会保持等价元素的相对次序,且插入的元素放在已有等价值的末尾。
+
+要插入一个键/值对,必须记住:在映射和多重映射内部,键被视为常量。你必须提供正确的类型,或者提供隐式或显式类型转换。
+
+插入元素最便捷的方式是使用 \inlcpp{emplace()},或作为初始化列表传给 \inlcpp{insert()},其中第一项是键、第二项是值:
+
+\begin{cpp}
+std::flat_map<std::string, double> coll;
+...
+coll.emplace("Kim",17.7);
+coll.insert({"Otto",22.3});
+\end{cpp}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{c.insert(keyval)} & 插入键/值对 keyval 的拷贝,返回新元素位置;对于扁平映射,还返回是否成功 \\
+\code{c.insert(pos, keyval)} & 插入键/值对 keyval 的拷贝,返回新元素位置(pos 作为提示,指向搜索应从何处开始) \\
+\code{c.insert(initlist)} & 插入初始化列表 initlist 中所有键/值对的拷贝(无返回值) \\
+\code{c.insert(sorttag, initlist)} & 插入已排序初始化列表 initlist 中所有键/值对的拷贝(无返回值) \\
+\code{c.insert(beg, end)} & 插入范围 [beg,end) 中所有键/值元素的拷贝(无返回值) \\
+\code{c.insert(sorttag, beg, end)} & 插入已排序范围 [beg,end) 中所有键/值元素的拷贝(无返回值) \\
+\code{c.insert\_range(rg)} & 插入范围 rg 中所有键/值元素的拷贝(无返回值) \\
+\code{c.insert\_or\_assign(key, val)} & 插入或更新键为 key 的新元素或已有元素,值为 val;返回新元素位置;对于扁平映射,还返回是否成功 \\
+\code{c.insert\_or\_assign(pos, key, val)} & 插入或更新键为 key 的新元素或已有元素,值为 val;返回新元素位置(pos 作为提示,指向搜索应从何处开始) \\
+\code{c.emplace(args...)} & 用 args 初始化并插入新元素,返回新元素位置;对于扁平映射,还返回是否成功 \\
+\code{c.emplace\_hint(pos, args...)} & 用 args 初始化并插入新元素,返回新元素位置(pos 作为提示,指向搜索应从何处开始) \\
+\code{c.try\_emplace(key, args...)} & 用 args 初始化并插入新元素,返回新元素位置;对于扁平映射,还返回是否成功 \\
+\code{c.try\_emplace(pos, key, args...)} & 用 args 初始化并插入新元素,返回新元素位置;对于扁平映射,还返回是否成功 \\
+\bottomrule
+\end{longtable}
+
+表 21.13. 扁平映射和多重映射的插入操作
+
+与关联式类映射容器一样,插入成员函数返回一个数据结构,其中包含指向新元素或已有元素的迭代器,以及一个布尔值,表示插入是否成功。例如:
+
+\begin{cpp}
+std::flat_map<std::string, double> coll;
+...
+auto key = "newkey";
+auto val = 47.11;
+auto [itor, success] = coll.emplace(key, val);
+if (success) {
+   std::println("OK, could insert {}/{}", key, val);
+}
+else {
+   std::println("OOPS, could not insert {}/{} (key exists with value {})",
+                  key, val, itor->second);
+}
+\end{cpp}
+
+使用 \inlcpp{emplace()} 时,如果键和/或元素值需要多于一个值来初始化,就必须传入两组参数 tuple:一组给键,一组给值。最便捷的方式如下:
+
+\begin{cpp}
+std::flat_map<std::string, std::complex<double>> fm;
+
+fm.emplace(std::piecewise\_construct,             // 把 tuple 元素作为参数传入
+          std::make\_tuple("hello"),             // 键的元素
+          std::make\_tuple(3.4,7.8));            // 值的元素
+\end{cpp}
+
+\inlcpp{insert_range()} 是类集合和类映射容器整体插入一个范围的新成员函数之一。例如:
+
+\begin{cpp}
+std::flat_map<int, int> fm;
+...
+fm.insert_range(std::views::iota(1,100) | std::views::filter(isPrime)
+                                           | std::views::enumerate);
+\end{cpp}
+
+与关联和无序容器不同,插入操作可能抛出,因为后面甚至所有元素都可能被移动。这导致插入具有线性复杂度(如果插入多个未排序元素,再加上 n-log-n),并可能抛出异常。
+
+对于扁平多重映射,所有插入操作都保持等价元素的相对次序。调用 \inlcpp{insert(keyval)} 或 \inlcpp{emplace(args...)} 保证新元素插入在等价元素范围的末尾。
+
+\mySamllsection{用 \inlcpp{[]} 和 \inlcpp{at()} 访问元素}
+
+类型 \inlcpp{std::flat_map}(但不是 \inlcpp{std::flat_multimap})提供下标运算符用于直接访问元素。这意味着 \inlcpp{std::flat_map}(如同 \inlcpp{std::map})可以用作关联数组(我们已经看过把扁平映射用作关联数组的示例)。此外,常量和非常量扁平映射都提供了相应的成员函数 \inlcpp{at()}。表 21.14 列出了扁平映射的关联数组操作。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{c[key]} & 查找键为 key 的元素,若不存在则插入,返回该元素值的引用(仅非常量扁平映射) \\
+\code{c.at(key)} & 返回键为 key 元素值的引用;若不存在则抛出 \code{std::out\_of\_range} 异常 \\
+\bottomrule
+\end{longtable}
+
+表 21.14. 扁平映射的直接元素访问
+
+运算符 \inlcpp{[]} 搜索传入键对应的对象,返回对其值的引用。作为索引,可以传入用于标识元素的键。这意味着对于运算符 \inlcpp{[]},索引可以是任意类型,而不仅是整数类型。如果不存在传入键的元素,就创建一个新元素(其值被默认/零初始化)。这意味着不能在这里传入无效键。
+
+\inlcpp{at()} 返回传入键对应元素的值;如果不存在这样的元素,则抛出类型为 \inlcpp{out_of_range} 的异常对象。
+
+关联数组的这种行为既有优点也有缺点:
+
+\begin{itemize}
+\item
+优点是:可以用更便捷的接口向映射插入新元素。例如:
+\begin{cpp}
+std::flat_map<std::string, double> coll;             // 空集合
+...
+ // 插入 "Otto"/7.7 作为键/值对:
+coll["Otto"] = 7.7;
+\end{cpp}
+语句
+\begin{cpp}
+coll["Otto"] = 7.7;
+\end{cpp}
+按如下方式处理:
+\begin{itemize}
+\item
+首先求值表达式 \inlcpp{coll["Otto"]}:
+\begin{itemize}
+\item
+如果存在键为 "Otto" 的元素,表达式直接返回该元素被映射值的引用。
+\item
+如果如本例所示不存在键为 "Otto" 的元素,表达式插入一个新元素,以 "Otto" 为键、0.0 为被映射值,然后返回对新元素默认被映射值的引用。
+\end{itemize}
+\item
+然后赋值 7.7:
+\begin{itemize}
+\item
+语句的第二部分把 7.7 赋给新元素或已有元素的被映射值,设置或更新该值。
+\end{itemize}
+\end{itemize}
+结果,映射中包含一个键为 "Otto"、值为 7.7 的元素。
+
+\item
+缺点是:可能意外或失误地插入新元素。例如,下面这条语句做的事情很可能并非你的本意或预期:
+\begin{cpp}
+std::cout << coll["Ottto"];
+\end{cpp}
+它插入一个键为 "Ottto" 的新元素,并打印其被映射值,默认为 0。
+
+另一个缺点是:在赋上你想要的值之前,先以默认值初始化了新元素。为获得更好的性能,可以使用 \inlcpp{insert_or_assign()}。
+\end{itemize}
+
+\mySamllsection{删除元素}
+
+表 21.15 列出了扁平映射和多重映射用于删除元素的操作。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{c.erase(val)} & 删除所有等于 val 的元素,返回被删除元素的数量 \\
+\code{c.erase(pos)} & 删除迭代器位置 pos 处的元素,返回下一个位置 \\
+\code{c.erase(beg, end)} & 删除范围 [beg,end) 中的所有元素,返回下一个位置 \\
+\code{erase\_if(c, pred)} & 删除满足谓词 pred 的所有元素 \\
+\code{c.clear()} & 删除所有元素(清空容器) \\
+\bottomrule
+\end{longtable}
+
+表 21.15. 扁平映射和多重映射的删除操作
+
+与关联和无序容器不同,删除操作可能抛出,因为后面的元素可能必须移动以填补空隙。这导致删除具有线性复杂度,并可能抛出异常。
+
+对于扁平多重映射,所有删除操作都保持等价元素的相对次序。
+
+要删除具有某一值的元素,只需调用 \inlcpp{erase()}:
+
+\begin{cpp}
+std::flat_map<std::string, double> coll;
+...
+coll.erase(key);                    // 删除所有传入键对应的元素
+\end{cpp}
+
+这个版本的 \inlcpp{erase()} 返回被删除元素的数量。在扁平映射上调用时,\inlcpp{erase()} 的返回值只能是 0 或 1。
+
+如果多重映射包含重复元素,而你只想删除这些重复元素中的第一个,则不能使用 \inlcpp{erase()}。相反,可以这样编写:
+
+\begin{cpp}
+std::flat_multimap<std::string, double> coll;
+...
+auto pos = coll.find(key);          // 删除传入键对应的第一个元素
+if (pos != coll.end()) {
+     coll.erase(pos);
+}
+\end{cpp}
+
+独立函数 \inlcpp{erase_if()} 用于删除满足传入谓词的元素。它返回被删除元素的数量。例如:
+
+\begin{cpp}
+std::flat_map<std::string, double> fm{{"Kiev", 3.0}, {"Singapore", 5.9}, ... };
+...
+  // 删除所有键长度小于 5 个字符的元素:
+auto sizeLt5 = [] (const auto& elem) { return elem.first.size() < 5; };
+std::erase_if(fm, sizeLt5);
+\end{cpp}
+
+由于参数依赖查找(ADL),通常可以省略 \inlcpp{erase_if} 前的 \inlcpp{std::} 限定。
+
+删除元素时,小心不要锯掉自己正坐着的那根树枝。很大风险是删除迭代器所指向的元素。例如:
+
+\begin{cpp}
+std::flat_map<std::string, double> coll;
+...
+for (auto pos = coll.begin(); pos != coll.end(); ++pos) {
+   if (pos->second == value) {
+     coll.erase(pos);                            // 运行时错误 !!!
+   }
+}
+\end{cpp}
+
+对 pos 所指的元素调用 \inlcpp{erase()},会使 pos 作为 coll 的迭代器失效。因此,如果在删除元素后未经任何重新初始化就使用 pos,后果无法预料。实际上,调用 \inlcpp{++pos} 会导致未定义行为。
+
+因此,\inlcpp{erase()} 总是返回下一个元素的位置:
+
+\begin{cpp}
+std::flat_map<std::string, double> coll;
+...
+for (auto pos = coll.begin(); pos != coll.end(); ) {
+   if (pos->second == value) {
+     pos = coll.erase(pos);
+   }
+   else {
+     ++pos;
+   }
+}
+\end{cpp}
+
+\mySamllsection{赋值}
+
+如表 21.16 所列,扁平映射和多重映射只提供所有关联容器都具备的基本赋值操作。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{c = c2} & 把 c2 的所有元素赋给 c \\
+\code{c = rv} & 把右值 rv 的所有元素移动赋值给 c \\
+\code{c = initlist} & 把初始化列表 initlist 的所有元素赋给 c \\
+\code{c1.swap(c2)} & 交换 c1 与 c2 的数据 \\
+\code{swap(c1, c2)} & 交换 c1 与 c2 的数据 \\
+\bottomrule
+\end{longtable}
+
+表 21.16. 扁平映射和多重映射的赋值操作
+
+对于这些操作,两个容器必须具有相同类型。特别是,比较准则的类型必须相同,尽管比较准则本身可以不同。
+
+\mySamllsection{\inlcpp{extract()} 与 \inlcpp{replace()}}
+
+扁平容器提供对底层容器的访问。你可以(临时)移出它们,再替换或移回。表 21.17 列出了扁平容器的这些操作。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{c.extract()} & 把两个底层容器移出为带 keys 和 values 的数据结构(只能对右值调用) \\
+\code{c.replace(keys, vals)} & 用传入的已排序容器替换底层容器 \\
+\bottomrule
+\end{longtable}
+
+表 21.17. 替换扁平映射和多重映射的底层容器
+
+借助 \inlcpp{extract()} 可以同时移出两个底层容器。结果是一个具有两个公开成员的数据结构:
+
+\begin{itemize}
+\item
+\inlcpp{keys}:保存被移出的键容器
+\item
+\inlcpp{values}:保存被移出的值容器
+\end{itemize}
+
+为避免误用该成员函数,容器必须是右值(临时对象或用 \inlcpp{std::move()} 标记)。下面是使用 \inlcpp{extract()} 的示例:
+
+\begin{cpp}
+std::flat_map<std::string, double> coll;
+...
+auto&& conts = std::move(coll).extract();
+auto keys = std::move(conts.keys);
+auto vals = std::move(conts.values);
+\end{cpp}
+
+由于所有值都被移走,在赋入新容器或把这些容器移回之前,不应再使用 coll。
+
+借助 \inlcpp{replace()} 可以设置底层容器。你必须传入键容器和值容器。同样,该函数要求右值,因此必须调用类似下面的代码:
+
+\begin{cpp}
+std::flat_map<std::string, double> coll;
+...
+std::vector<std::string> keys;
+std::vector<double> values;
+...
+coll.replace(std::move(keys), std::move(values));
+\end{cpp}
+
+注意,\inlcpp{replace()} 要求传入的容器大小相同、正确有序,且(对于扁平映射)键唯一。
+
+\inlcpp{extract()} 与 \inlcpp{replace()} 的一个应用,是为底层 vector 中的元素预留特定大小的内存。

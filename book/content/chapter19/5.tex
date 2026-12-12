@@ -1,0 +1,725 @@
+% 原文标题: 19.5 std::mdspan<> in Detail
+
+本节记录各种 mdspan 类型的细节。
+
+\mySubsubsection{19.5.1}{头文件与类 std::mdspan<>}
+
+要使用 mdspan,必须包含头文件
+
+\begin{cpp}
+#include <mdspan>
+\end{cpp}
+
+其中,该类型在命名空间 \inlcpp{std} 内定义为类模板:
+
+\begin{cpp}
+namespace std {
+  template<typename ElemT,
+           typename Extents,
+           typename LayoutPolicy = layout_right,
+           typename AccessorPolicy = default_accessor<ElemT>>
+  class mdspan;
+}
+\end{cpp}
+
+模板参数含义如下:
+
+\begin{itemize}
+\item
+第一个模板参数是元素的值类型。
+
+\item
+第二个模板参数定义 extents,即维度数(秩)及其(静态或动态)大小/extents。
+
+\item
+可选的第三个模板参数定义布局映射,规定 mdspan 的元素如何映射到 mdspan 所操作的内存。
+
+\item
+可选的第四个模板参数定义访问器策略,用于访问底层内存中的元素。
+\end{itemize}
+
+\mySubsubsection{19.5.2}{Extents 类型}
+
+定义 mdspan 的 extents(即称为秩的维度,以及它们可能为静态或动态的大小,称为 extents)有几种方式。
+
+\mySamllsection{类型 std::extents<>}
+
+为 extents 需要定义一个 \inlcpp{std::extent} 类型的对象。最简单的形式就是一个索引类型和若干 extent 值:
+
+\begin{cpp}
+namespace std {
+  template<typename IndexT,
+           size_t... Extents>
+  class extents;
+}
+\end{cpp}
+
+这意味着,可以像下面这样简单定义三维 extents:
+
+\begin{cpp}
+using Ext3D_243 = std::extents<std::size_t, 2, 4, 3>;                  // 2 * 4 * 3 个元素
+using Ext2D_D3 = std::extents<std::size_t,                             // dyn * 3 个元素
+                                  std::dynamic_extent, 3>;
+\end{cpp}
+
+对于每个动态 extent,extent 对象都有一个保存实际大小/extent 的成员,在用底层内存初始化 mdspan 时必须初始化它。例如:
+
+\begin{cpp}
+std::vector vec{std::from_range, std::views::iota(1, 81)}; // vector 含 1 到 80
+
+std::mdspan<int, Ext3D_243> mds1{vec.data()};                              // 正确
+std::mdspan<int, Ext2D_D3> mds2{vec.data(), vec.size()/3};                 // 正确
+std::mdspan<int, Ext2D_D3> mds2b{vec.data()};                              // 出错:缺少动态大小
+\end{cpp}
+
+为了只定义一次固定 extent,可以创建一个 extents 对象,并用成员函数 \inlcpp{extent()} 处理特定 extent:
+
+\begin{cpp}
+std::extents<std::size_t, std::dynamic_extent, 3> ext;                  // dyn * 3 个元素
+std::mdspan<int, decltype(ext)> mds3{vec.data(),
+                                     vec.size() / ext.extent(1)};
+\end{cpp}
+
+注意,\inlcpp{std::extents} 的构造函数不需要为每个动态 extent 提供初值,默认使用 0:
+
+\begin{cpp}
+std::extents<std::size_t, std::dynamic_extent, 3> e;                    // dyn * 3 个元素
+std::cout << e.extent(0) << " * " << e.extent(1);                       // 打印 0 * 3
+\end{cpp}
+
+\mySamllsection{使用整数常量}
+
+C++23 标准化之后,有人在 \url{https://wg21.link/p3029r1} 中提出了一个修复,以简化静态 extents mdspan 的声明。通过提供一种定义整数常量(其对象表示一个编译期整数值的类型)的简单方式:
+
+\begin{cpp}
+template<std::size_t Value>
+constexpr std::integral_constant<std::size_t, Value> IC;
+\end{cpp}
+
+我们可以用整数常量(以及初始动态值)初始化 mdspan,从而声明静态(和动态)extents 的 mdspan。例如:
+
+\begin{cpp}
+// 类型 std::mdspan<int, std::extent<std::size_t, 4, 3>>:
+std::mdspan mds43(coll.data(), std::extents(IC<4>, IC<3>));
+
+// 类型 std::mdspan<int, std::extent<std::size_t, std::dynamic_extent, 3>>:
+std::mdspan mdsD3(coll.data(), std::extents(4, IC<3>));
+\end{cpp}
+
+\mySamllsection{类型 std::dextents<>}
+
+如果只有动态 extents,可以使用特化 \inlcpp{std::dextents}:
+
+\begin{cpp}
+std::dextents<std::size_t, 3> ext3a;                           // 三个动态维度 (0*0*0)
+std::dextents<std::size_t, 3> ext3b{2, 4, 3};                  // 三个动态维度 (2*4*3)
+std::mdspan<int, std::dextents<std::size_t, 2>> mds4;           // 两个动态扩展
+\end{cpp}
+
+extents 类型有一个推导指南,使这一做法更加简单:
+
+\begin{cpp}
+std::extents ext3c{2, 4, 3};                                   // 三个动态维度 (2*4*3)
+\end{cpp}
+
+结合类模板参数推导,可以像下面这样简化只含动态 extents 的 mdspan 声明:
+
+\begin{cpp}
+std::mdspan mds5{vec.data(), 2, 4, 3};                          // 三个动态扩展 (2*4*3)
+\end{cpp}
+
+这等价于如下创建 mdspan:
+
+\begin{cpp}
+std::mdspan<int, std::extents<std::size_t, std::dynamic_extent,
+                                             std::dynamic_extent,
+                                             std::dynamic_extent>>
+  mds5{vec.data(), 2, 4, 3};                               // 最终声明
+\end{cpp}
+
+为简化 \inlcpp{std::dextents<>} 类型的定义,C++26 将引入一个快捷方式 \inlcpp{std::dims},省去指定 \inlcpp{std::size_t} 类型的需要:
+
+\begin{cpp}
+std::dims<3> ext3z;         // 自 C++26 起,等价于 std::dextents<std::size_t, 3>
+\end{cpp}
+
+对于 C++23,可以自己定义一个对应的辅助别名:
+
+\begin{cpp}
+template<std::size_t Rank, typename IndexT = size_t>
+using dims = std::dextents<IndexT, Rank>;
+\end{cpp}
+
+\mySubsubsection{19.5.3}{布局映射}
+
+mdspan 的布局映射定义 mdspan 的元素如何映射到 mdspan 所操作的内存。标准定义了三种布局映射:
+
+\begin{itemize}
+\item
+\inlcpp{std::layout_right}(默认)
+提供行主序的映射。像下面这样的二维数组:
+
+\begin{cpp}
+e11 e12 e13
+e21 e22 e23
+e31 e32 e33
+\end{cpp}
+
+按以下顺序存入内存:
+
+\begin{cpp}
+e11 e12 e13 e21 e22 e23 e31 e32 e33
+\end{cpp}
+
+\item
+\inlcpp{std::layout_left}
+提供列主序的映射。上面的二维数组按以下顺序存入内存:
+
+\begin{cpp}
+e11 e21 e31 e12 e22 e32 e13 e23 e33
+\end{cpp}
+
+\item
+\inlcpp{std::layout_stride}
+提供用户定义的映射。对于每个维度/秩,extent 以及从一个元素到下一个元素的偏移都由用户定义(带有一些限制)。
+\end{itemize}
+
+\mySamllsection{映射成员}
+
+每种布局都有一个子类型 \inlcpp{mapping},它给出映射的若干方面。表 19.1 列出这些映射提供的成员。可以用成员函数 \inlcpp{mapping()} 访问 mdspan 的映射。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{成员} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{extents\_type} & extents 的类型 \\
+\code{index\_type} & 索引的类型 \\
+\code{rank\_type} & 秩的类型 \\
+\code{layout\_type} & 布局的类型 \\
+\code{required\_span\_size()} & 映射在内存中所需的元素数量 \\
+\code{stride(rank)} & 返回 rank 维度的偏移 \\
+\code{operator(indices...)} & 把传入索引映射为底层内存中的索引 \\
+\code{==} & 返回两个映射是否相等 \\
+\code{is\_unique()} & 返回每个底层元素是否只有一组索引组合(无重叠) \\
+\code{is\_exhaustive()} & 返回是否能到达所有底层元素(无间隙) \\
+\code{is\_strided()} & 返回在每个维度中,递增索引是否以相同偏移跳过相同的底层元素 \\
+\code{is\_always\_unique()} & 返回对所有 extents 和偏移,每个底层元素是否只有一组索引组合(无重叠) \\
+\code{is\_always\_exhaustive()} & 返回对所有 extents 和偏移,是否能到达所有底层元素(无间隙) \\
+\code{is\_always\_strided()} & 返回对所有 extents 和偏移,在每个维度中递增索引是否以相同偏移跳过相同的底层元素 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 19.1 mdspan 布局映射的成员
+\end{center}
+
+对于其中大多数成员,对应的 mdspan 成员提供了直接访问。
+
+\mySubsubsection{19.5.4}{默认布局映射 layout\_right}
+
+默认布局映射 \inlcpp{layout_right} 提供行主序的映射。最右边的 extent 定义第一个维度,步长从右到左按 extents 的乘积递增。
+
+像下面这样的二维数组:
+
+\begin{cpp}
+e11 e12 e13
+e21 e22 e23
+e31 e32 e33
+\end{cpp}
+
+按以下顺序存入内存:
+
+\begin{cpp}
+e11 e12 e13 e21 e22 e23 e31 e32 e33
+\end{cpp}
+
+使用这种布局时没有重叠:每一组索引序列映射到唯一元素,每个元素映射到唯一一组索引序列,映射中也没有间隙。
+
+借助 \inlcpp{mapping.required_span_size()} 可以得知覆盖了多少元素(因而底层数据必须提供多少元素)。
+
+下面是一个简单示例:
+
+\filename{mdspan/layoutright.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <ranges>
+#include <mdspan>
+#include "print3d.hpp"
+
+int main()
+{
+  std::vector vec{std::from_range, std::views::iota(1, 81)};                 // vector 含 1 到 80
+
+  // mdspan of 2 * 5 * 3 elements:
+  std::mdspan mds{vec.data(), 2, 5, 3};
+  print3D(mds);
+
+  // mdspan of 2 * 5 * 3 elements with row-major order layout:
+  std::mdspan<int, std::dextents<std::size_t, 3>, std::layout_right>
+    mdsR{vec.data(), 2, 5, 3};
+  static_assert(std::same_as<decltype(mds), decltype(mdsR)>);
+
+  // define the mapping:
+  std::layout_right::mapping mapR3D{std::extents{2, 5, 3}};
+  std::println("required_span_size(): {}", mapR3D.required_span_size());
+
+  // and initialize an mdspan with it:
+  std::mdspan mds2{vec.data(), mapR3D};
+  static_assert(std::same_as<decltype(mds), decltype(mds2)>);
+  std::println("size:                 {}", mds.size());
+  std::println("same mapping:         {}", mds.mapping() == mapR3D);
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+3D mdspan (2*5*3):
+  1 2 3
+  4 5 6
+  7 8 9
+  10 11 12
+  13 14 15
+  16 17 18
+  19 20 21
+  22 23 24
+  25 26 27
+  28 29 30
+
+required_span_size(): 30
+size:                 30
+same mapping:         true
+\end{shell}
+
+如果映射 \inlcpp{mapR3D} 用不同的 extents 初始化,mdspan 与映射类型仍然相同,但映射会不同:
+
+\begin{cpp}
+std::mdspan mds{vec.data(), 2, 4, 3};
+...
+std::layout_right::mapping mapR3D{std::extents{4, 2, 3}};
+std::mdspan mds2{vec.data(), mapR3D};
+...
+static_assert(std::same_as<decltype(mds), decltype(mds2)>); // 正确
+std::println("same mapping: {}", mds.mapping() == mapR3D);                // false
+\end{cpp}
+
+\mySubsubsection{19.5.5}{布局映射 layout\_left}
+
+布局映射 \inlcpp{layout_left} 提供列主序的映射。最左边的 extent 是第一个步长,步长从左到右按 extents 的乘积递增。
+
+上面的二维数组按以下顺序存入内存:
+
+\begin{cpp}
+e11 e21 e31 e12 e22 e32 e13 e23 e33
+\end{cpp}
+
+使用这种布局同样没有重叠:每一组索引序列映射到唯一元素,每个元素映射到唯一一组索引序列,映射中也没有间隙。
+
+借助 \inlcpp{mapping.required_span_size()} 可以得知覆盖了多少元素(因而底层数据必须提供多少元素)。
+
+下面是一个简单示例:
+
+\filename{mdspan/layoutleft.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <ranges>
+#include <mdspan>
+#include "print3d.hpp"
+
+int main()
+{
+  std::vector vec{std::from_range, std::views::iota(1, 81)};                // vector 含 1 到 80
+
+  // mdspan of 2 * 5 * 3 elements with column-major order layout:
+  std::mdspan<int, std::dextents<std::size_t, 3>, std::layout_left>
+    mdsL{vec.data(), 2, 5, 3};
+  print3D(mdsL);
+
+  // define the mapping:
+  std::layout_left::mapping mapL3D{std::extents{2, 5, 3}};
+  std::println("required_span_size(): {}", mapL3D.required_span_size());
+
+  // and initialize an mdspan with it:
+  std::mdspan mds2{vec.data(), mapL3D};
+  static_assert(std::same_as<decltype(mdsL), decltype(mds2)>);
+  std::println("size:                 {}", mdsL.size());
+  std::println("same mapping:         {}", mdsL.mapping() == mapL3D);
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+3D mdspan (2*5*3):
+  1 11 21
+  3 13 23
+  5 15 25
+  7 17 27
+  9 19 29
+
+  2 12 22
+  4 14 24
+  6 16 26
+  8 18 28
+  10 20 30
+
+required_span_size(): 30
+size:                 30
+same mapping:         true
+\end{cpp}
+
+同样,如果映射 \inlcpp{mapL3D} 用不同的 extents 初始化,mdspan 与映射类型仍然相同,但映射会不同。
+
+\mySubsubsection{19.5.6}{布局映射 layout\_stride}
+
+布局映射 \inlcpp{layout_stride} 提供用户定义的元素顺序映射。对于每个维度/秩,指定其 extent 以及从一个元素到下一个元素的偏移。
+
+我们已经看过一个步长布局示例。下面是一个映射稍复杂一些的布局:
+
+\filename{mdspan/mdspanstride2.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <vector>
+#include <ranges>
+#include <mdspan>
+#include "print3d.hpp"
+
+int main()
+{
+  std::vector vec{std::from_range, std::views::iota(1, 101)};                       // elements from 1 to 100
+
+  // 2 blocks with offset 2 of 5 rows with offset 12 of 3 columns with offset 4:
+  std::mdspan mds{vec.data(),
+                  std::layout_stride::mapping{std::extents{2, 5, 3},
+                                              std::array{2, 12, 4}}};
+
+  // double check that the size fits:
+  if (mds.mapping().required_span_size() > vec.size()) {
+    std::cerr << "ERROR: underlying data has not enough elements\n";
+    return 1;
+  }
+
+  print3D(mds);
+}
+\end{cpp}
+
+这里我们来回迭代了一点:
+
+\begin{cpp}
+std::mdspan mds{vec.data(),
+                std::layout_stride::mapping{std::extents{2, 5, 3},
+                                            std::array{2, 12, 4}}};
+\end{cpp}
+
+我们定义 2 乘 5 乘 3 个值的 extents,偏移分别为 2、12、4,用于从一个维度/秩切换到下一个。
+
+程序输出如下:
+
+\begin{shell}
+3D mdspan (2*5*3):
+  1 5 9
+  13 17 21
+  25 29 33
+  37 41 45
+  49 53 57
+
+  3 7 11
+  15 19 23
+  27 31 35
+  39 43 47
+  51 55 59
+\end{shell}
+
+可以看到,步长布局映射可能跳过底层元素。因此,对该布局,成员函数 \inlcpp{is_always_exhaustive()} 返回 false,而 \inlcpp{is_exhaustive()} 的值取决于所使用的偏移。
+
+注意,extents 可以用不同整数类型的值初始化,但偏移必须使用相同的整数类型。如下初始化无法编译:
+
+\begin{cpp}
+int szCol = 3;                                               // 3 columns
+std::extents ext{vec.size()/szCol, szCol};                   // types may differ (size_t and int)
+std::array strd{ext.extent(1), 1};                           // 出错:混用 size_t 和 int
+std::layout_stride::mapping mapping{ext, strd};              // 用它初始化映射
+\end{cpp}
+
+使用 \inlcpp{std::size_t} 新的字面量后缀后,初始化即可正常:
+
+\begin{cpp}
+int szCol = 3;                                                // 3 columns
+std::extents ext{vec.size()/szCol, szCol};                    // types may differ (size_t and int)
+std::array strd{ext.extent(1), 1uz};                          // 正确:现在都是 size_t
+std::layout_stride::mapping mapping{ext, strd};               // 用它初始化映射
+\end{cpp}
+
+\mySamllsection{非法步长布局}
+
+步长布局不能使用任意组合的 extents 和偏移/步长。C++23 标准为步长布局定义了以下前置条件:
+
+\begin{itemize}
+\item
+每个布局映射必须唯一。这意味着每个底层元素只能由一组索引组合访问。换句话说:该布局的子集不得重叠,遍历所有元素不得重复访问任何元素。由于这是程序员必须负责满足的要求,\inlcpp{is_unique()} 对步长布局总是返回 true(因此其结果并不能证明映射唯一)。
+
+\item
+只允许从一个步长到另一个步长为正的偏移。例如,这意味着不能用这种布局直接反向迭代。
+
+\item
+必须存在一种方式,对所有元素执行多维迭代,使得得到的底层内存偏移是递增的。这意味着必须存在所有维度/秩的一种排列,使得对每个秩,其偏移大于等于前一个大小与前一个偏移的乘积。
+\end{itemize}
+
+这些限制存在的原因有二:写访问应始终符合预期;对多个维度迭代时不应出现奇怪地来回跳跃底层元素的情况。
+
+下面是一个因映射不唯一而具有未定义行为的示例:
+
+\filename{mdspan/mdspanstrideUB3.cpp}
+
+\begin{cpp}
+#include <vector>
+#include <mdspan>
+#include "print2d.hpp"
+
+int main()
+{
+  std::vector vec{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+
+  // stride layout with overlaps => UNDEFINED BEHAVIOR:
+  std::mdspan mds{vec.data(),
+                  std::layout_stride::mapping{std::extents{3, 5},
+                                              std::array{1, 2}}};
+  print2D(mds);
+
+  // multiply each element by 10:
+  for (std::size_t i=0; i != mds.extent(0); i++) {
+    for (std::size_t j=0; j != mds.extent(1); j++) {
+      mds[i, j] *= 10;   // call *= 10 for each element
+    }
+  }
+  print2D(mds);
+}
+\end{cpp}
+
+在这个程序中,我们把每个元素乘以 10。然而,由于我们两次访问了若干元素,实际效果是把若干元素乘以了 100。因此程序输出如下:
+
+\begin{shell}
+mdspan of 3 rows:
+  1 3 5 7 9
+  2 4 6 8 10
+  3 5 7 9 11
+
+mdspan of 3 rows:
+  10 300 500 700 900
+  20 40 60 80 100
+  300 500 700 900 110
+\end{shell}
+
+这说明,对于非唯一布局,如果不了解布局,就无法编写通用算法来读写元素。只有唯一布局才能正常工作。因此,唯一性是线性代数若干算法和库(如 BLAS)的要求。此外,并行计算也可能出问题。\footnote{感谢 Mark Hoemmen 与 Tomasz Kaminski 指出这一点。}
+
+\inlcpp{layout_stride} 的设计本意就是不出现非唯一映射之类的问题,因此才有上述限制。遗憾的是,这些限制的表述方式很难被看出来:并不明显地说明,对于 \inlcpp{layout_stride},必须由程序员确保 \inlcpp{is_unique()} 与 \inlcpp{is_always_unique()} 始终返回 true。\inlcpp{layout_stride} 这个名字完全没有指向这一限制。\footnote{Tomasz Kaminski 曾提议把该布局命名为 \code{layout\_stride\_unique},遗憾未被采用。}
+
+库期望所有使用 mdspan 的应用都复查所传入 mdspan 的布局是否唯一:
+
+\begin{cpp}
+if (!mds.is_unique()) {
+  ... // 错误处理
+}
+\end{cpp}
+
+由于 \inlcpp{is_unique()} 对所有步长布局都返回 true,作为映射的程序员,你必须确保这个答案是正确的。
+
+确保存在一种维度/秩的顺序,使对所有元素的多维迭代所产生的底层数据偏移都递增,这也可能很棘手。\footnote{感谢 Christian Trott 指出这一点。} 回想我们第二个步长布局示例使用:
+
+\begin{cpp}
+std::extents{2, 5, 3}, std::array{2, 12, 4}
+\end{cpp}
+
+其布局如下:
+
+\begin{shell}
+1 5 9
+13 17 21
+25 29 33
+37 41 45
+49 53 57
+
+3 7 11
+15 19 23
+27 31 35
+39 43 47
+51 55 59
+\end{shell}
+
+这个布局是可以的,因为存在一种得到递增偏移的秩顺序:
+
+\begin{itemize}
+\item
+首先,1 和 3 作为第一组与第二组的左上角。
+
+\item
+然后沿行依次得到 5 和 7,再得到 9 和 11。
+
+\item
+接着以列作为第三个维度,继续 13 和 15、17 和 19,然后 21 和 23。
+\end{itemize}
+
+因此,我们有一个维度的排列,多维迭代只产生递增偏移。
+
+不过,下面的布局则具有未定义行为:
+
+\filename{mdspan/mdspanstrideUB4.cpp}
+
+\begin{cpp}
+#include <vector>
+#include <ranges>
+#include <mdspan>
+#include "print2d.hpp"
+
+int main()
+{
+  std::vector vec{std::from_range, std::views::iota(1, 101)}; // elements from 1 to 100
+
+  // INVALID layout mapping:
+  std::mdspan mds{vec.data(),
+                  std::layout_stride::mapping{std::extents{4, 5},
+                                              std::array{5, 2}}};
+  print2D(mds);
+}
+\end{cpp}
+
+输出表明,每次多维迭代我们都总是来回跳跃:
+
+\begin{shell}
+mdspan of 4 rows:
+  1 3 5 7 9
+  6 8 10 12 14
+  11 13 15 17 19
+  16 18 20 22 24
+\end{shell}
+
+开始按列迭代时,序列 1 3 5 7 9 是递增的,但 6 出现在 9 之后。开始按列迭代时,序列 1 6 11 16 是递增的,但 3 出现在 16 之后。因此,这个映射具有未定义行为。
+
+原则上,程序员(和 C++ 标准)本可以引入一个真正名副其实的步长布局。遗憾的是,这个好名字如今被占用了。在 C++ 标准之外,已经能看到像 \inlcpp{layout_stride_relaxed} 这样的名字被用来替代它。
+
+\mySubsubsection{19.5.7}{类型 std::mdspan<> 的 API}
+
+介绍了各种 extents 和映射类型之后,现在可以列出类型 \inlcpp{std::mdspan<>} 的接口:
+
+\begin{itemize}
+\item
+表 19.2 列出类型 \inlcpp{std::mdspan<>} 的操作。
+
+\item
+表 19.3 列出类型 \inlcpp{std::mdspan<>} 的类型成员。
+\end{itemize}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{成员} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{mdspan\{\}} & 默认构造;不覆盖任何内存的 mdspan(动态 extents 为 0) \\
+\code{mdspan\{ptr, sz...\}} & 动态 extents 为 sz...、覆盖 ptr 处内存的 mdspan \\
+\code{mdspan\{ptr, szSpn\}} & 动态 extents 来自 std::span、覆盖 ptr 处内存的 mdspan \\
+\code{mdspan\{ptr, szArr\}} & 动态 extents 来自 std::array、覆盖 ptr 处内存的 mdspan \\
+\code{mdspan\{ptr, extents\}} & 用 extents 对象 extents 初始化、覆盖 ptr 处内存的 mdspan \\
+\code{mdspan\{ptr, map\}} & 用布局映射对象 map 初始化、覆盖 ptr 处内存的 mdspan \\
+\code{mdspan\{ptr, map, acc\}} & 用映射 map 和访问器 acc 初始化、覆盖 ptr 的 mdspan \\
+\code{mdspan\{mds2\}} & 从另一个 mdspan 构造 \\
+\code{mds[indexes...]} & 使用多个索引的元素访问 \\
+\code{mds[indexSpan]} & 使用索引的 std::span 的元素访问 \\
+\code{mds[indexArr]} & 使用索引的 std::array 的元素访问 \\
+\code{rank()} & 维度数 \\
+\code{rank\_dynamic()} & 动态维度数 \\
+\code{static\_extent(rank)} & 编译期某维度的 extent(可能为 dynamic\_extent) \\
+\code{extent(rank)} & 运行期某维度的 extent(动态 extent 的当前大小) \\
+\code{stride(rank)} & 返回第 rank 个维度的偏移 \\
+\code{size()} & 元素数量(所有 extents 的乘积) \\
+\code{empty()} & size()==0 时为 true \\
+\code{==} & 返回两个映射是否相等 \\
+\code{extents()} & 以 const 引用返回 extents 对象 \\
+\code{mapping()} & 以 const 引用返回映射对象 \\
+\code{accessor()} & 以 const 引用返回访问器对象 \\
+\code{data\_handle()} & 以 const 引用返回指向底层内存的指针 \\
+\code{is\_unique()} & 返回每个底层元素是否只有一组索引组合(无重叠) \\
+\code{is\_exhaustive()} & 返回是否能到达所有底层元素(无间隙) \\
+\code{is\_strided()} & 返回在每个维度中,递增索引是否以相同偏移跳过相同的底层元素 \\
+\code{is\_always\_unique()} & 返回对所有 extents 和偏移,每个底层元素是否只有一组索引组合 \\
+\code{is\_always\_exhaustive()} & 返回对所有 extents 和偏移,是否能到达所有底层元素(无间隙) \\
+\code{is\_always\_strided()} & 返回对所有 extents 和偏移,在每个维度中递增索引是否以相同偏移跳过相同的底层元素 \\
+\code{mds = mds2} & 赋值运算符 \\
+\code{mds.swap(mds2)} & 与另一个 mdspan 交换内容 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 19.2 mdspan 的操作
+\end{center}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{成员} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{element\_type} & 元素类型 \\
+\code{value\_type} & 去除 const 和 volatile 的元素类型 \\
+\code{reference} & 指向元素的引用类型 \\
+\code{extents\_type} & 大小/extents 的类型 \\
+\code{index\_type} & 索引/偏移的类型 \\
+\code{rank\_type} & 秩的类型(维度数的值) \\
+\code{layout\_type} & 布局的类型 \\
+\code{mapping\_type} & 映射的类型 \\
+\code{accessor\_type} & 访问器的类型 \\
+\code{data\_handle\_type} & 指向底层元素的指针类型 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 19.3 mdspan 的类型成员
+\end{center}
+
+注意,默认构造函数要求至少有一个动态 extent,并初始化一个没有底层内存的 mdspan:\inlcpp{data_handle()} 为 \inlcpp{nullptr},所有动态 extent 的大小为零。
+
+假设有一个含一个静态 extent 和一个动态 extent 的 mdspan:
+
+\begin{cpp}
+// default construct mdspan for dynamic number of rows of 3 values:
+using MDSpanD3 = std::mdspan<int, std::extents<std::size_t,
+                                      std::dynamic_extent,
+                                      3>>;
+...
+MDSpanD3 mds{coll.data(), 4}; // start with 4 rows of 3 columns
+\end{cpp}
+
+这种情况下,下面打印基本属性的代码:
+
+\begin{cpp}
+std::cout << "rank():                   " << mds.rank() << '\n';
+std::cout << "rank_dynamic():           " << mds.rank_dynamic() << '\n';
+for (std::size_t i = 0; i < mds.rank(); ++i) {
+  std::cout << "static_extent(" << i << "): ";
+  if (mds.static_extent(i) == std::dynamic_extent) {
+    std::cout << "dynamic\n";
+  }
+  else {
+    std::cout << mds.static_extent(i) << '\n';
+  }
+  std::cout << "            extent(" << i << "): " << mds.extent(i) << '\n';
+}
+\end{cpp}
+
+输出如下:
+
+\begin{shell}
+rank():           2
+rank_dynamic():   1
+static_extent(0): dynamic
+       extent(0): 4
+static_extent(1): 3
+       extent(1): 3
+\end{shell}

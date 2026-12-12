@@ -1,0 +1,190 @@
+% 原文标题: 15.1 Initialize Containers with std::from_range
+
+C++23 引入了一种用范围中所有元素初始化标准容器的新方式。考虑下面的示例:
+
+\filename{ranges/fromrange1.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <list>
+#include <set>
+#include <ranges>
+
+int main()
+{
+  std::list data{47, 11, 42, 0, 8, 15};
+
+  std::vector coll1{std::from_range, data};
+  std::println("coll1: {}", coll1);
+
+  std::set coll2{std::from_range, data};
+  std::println("coll2: {}", coll2);
+
+  std::vector coll3{std::from_range, std::views::iota(1, 11)};
+  std::println("coll3: {}", coll3);
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+coll1: [47, 11, 42, 0, 8, 15]
+coll2: {0, 8, 11, 15, 42, 47}
+coll3: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+\end{shell}
+
+通过把 \inlcpp{std::from_range} 作为第一个参数传给构造函数,我们指定用作为第二个参数传入的范围中的所有元素来初始化容器:
+
+\begin{cpp}
+std::vector coll1{std::from_range, data};
+std::set coll2{std::from_range, data};
+std::vector coll3{std::from_range, std::views::iota(1, 11)};
+\end{cpp}
+
+可以看到,这里支持类模板参数推导,因此元素类型由初始化范围的元素类型推导得出。
+
+除 \inlcpp{std::array<>} 之外,所有标准容器都提供了相应的新构造函数。\footnote{\inlcpp{std::array<>} 是通用聚合类型,没有任何构造函数。}要初始化带键/值对的容器,必须传入一个元素为 pair 或二元 tuple 的范围(见下文)。
+
+\inlcpp{std::from_range} 是标签类型 \inlcpp{std::from_range_t} 的值,该标签类型仅为此目的提供。
+
+\mySubsubsection{15.1.1}{用 std::from\_range 初始化的好处}
+
+用 from\_range 构造函数初始化容器的一个显而易见的好处是:可以把范围作为整体传入。这尤其意味着,初始范围可以是临时对象。你可以直接写成下面这样:
+
+\begin{cpp}
+std::vector<int> vec{std::from_range, range-expression};
+\end{cpp}
+
+而不必先写成:
+
+\begin{cpp}
+const auto& coll = range-expression;
+std::vector<int> vec{coll.begin(), coll.end()};
+\end{cpp}
+
+使用 \inlcpp{std::from_range} 还有更多好处。考虑下面的程序:
+
+\filename{ranges/fromrange2.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <list>
+#include <set>
+#include <ranges>
+
+constexpr bool isPrime(long value)
+{
+  for (long i = 2; i <= value/2; ++i) {
+    if (value % i == 0) {
+      return false;
+    }
+  }
+  return value > 1; // 0 和 1 不是素数
+}
+
+int main()
+{
+  std::vector data{47, 11, 42, 0, 8, 15};
+
+  std::vector<int> v1{data.begin(), data.end()};
+  std::println("v1: {}", v1);                            // OK
+
+  std::vector v2{data.begin(), data.end()};
+  std::println("v2: {}", v2);                            // ERROR: 元素是迭代器
+
+  std::vector v3(data.begin(), data.end());              // OK(注意:圆括号)
+  std::println("v3: {}", v3);
+
+  std::vector v4{std::from_range, data};                 // OK
+  std::println("v4: {}", v4);
+
+  auto vPrimes = std::views::iota(1, 100)                // 1 到 99 的值
+                 | std::views::filter(isPrime)          // 仅素数
+                 | std::views::take(10);                // 至多 10 个
+
+  std::vector<int> v5{vPrimes.begin(), vPrimes.end()};   // ERROR: 不是公共范围
+
+  std::vector<int> v6{std::from_range, vPrimes};         // OK
+  std::println("v6: {}", v6);
+}
+\end{cpp}
+
+此前惯用的做法是把范围的 \inlcpp{begin()} 和 \inlcpp{end()} 传给构造函数:
+
+\begin{cpp}
+std::vector<int> v1{data.begin(), data.end()};
+std::println("v1: {}", v1);                                    // OK
+\end{cpp}
+
+然而,这种初始化方式比乍看之下更脆弱。例如,使用类模板参数推导时(即推导元素类型),必须使用圆括号;若用花括号,则会初始化出一个含两个迭代器的集合:
+
+\begin{cpp}
+std::vector v2{data.begin(), data.end()};
+std::println("v2: {}", v2);                                       // ERROR: 元素是迭代器
+
+std::vector v3(data.begin(), data.end());                          // OK(注意:圆括号)
+std::println("v3: {}", v3);
+\end{cpp}
+
+此外,传统构造函数要求 \inlcpp{begin()} 和 \inlcpp{end()} 具有相同类型(即来自所谓公共范围)。对于某些视图,以及在组合视图时,这一条件可能突然不再成立。例如,filter 视图与 take 视图组合会产生非公共范围,于是初始化失败:
+
+\begin{cpp}
+auto vPrimes = std::views::iota(1, 100)                          // 1 到 99 的值
+               | std::views::filter(isPrime)                     // 仅素数
+               | std::views::take(10);                           // 至多 10 个
+
+std::vector<int> v5{vPrimes.begin(), vPrimes.end()};               // ERROR: 不是公共范围
+\end{cpp}
+
+在这两种情况下,from\_range 构造函数都让初始化变得简单、直观。
+
+\mySubsubsection{15.1.2}{将 std::from\_range 用于更复杂的容器}
+
+可以用 \inlcpp{std::from_range} 初始化更复杂的容器,尤其是那些元素含多个值的容器。考虑下面的示例:
+
+\filename{ranges/fromrange3.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <list>
+#include <map>
+#include <ranges>
+
+int main()
+{
+  std::list<std::pair<int, std::string>> pairs{{7, "Rio"}, {1, "LA"}, {2,"NY"}};
+
+  std::map<std::size_t, std::string> map1{std::from_range, pairs};
+  std::println("map1: {}", map1);
+
+  std::map map2{std::from_range, pairs};
+  std::println("map2: {}", map2);
+
+  std::vector<std::string> vec{"tic", "tac", "toe"};
+
+  std::map<int, std::string> map3{std::from_range, vec | std::views::enumerate};
+  std::println("map3: {}", map3);
+
+  std::map<int, std::string> map4{std::from_range, std::views::enumerate(vec)};
+  std::println("map4: {}", map4);
+
+  std::map<int, std::string> map5{std::from_range,
+                                  std::views::zip(std::views::iota(1), vec)};
+  std::println("map5: {}", map5);
+}
+\end{cpp}
+
+每次用范围初始化 map 的元素时,每个元素都含有两个值。有时元素是显式给出的 pair,有时则是组合多个范围元素的视图所产生的 tuple。
+
+程序输出如下:
+
+\begin{shell}
+map1: {1: "LA", 2: "NY", 7: "Rio"}
+map2: {1: "LA", 2: "NY", 7: "Rio"}
+map3: {0: "tic", 1: "tac", 2: "toe"}
+map4: {0: "tic", 1: "tac", 2: "toe"}
+map5: {1: "tic", 2: "tac", 3: "toe"}
+\end{shell}

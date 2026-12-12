@@ -1,0 +1,96 @@
+% 原文标题: 16.2 Algorithms contains() and contains_subrange()
+
+C++23 新增了用于检查范围内部是否包含某个特定值或某个值子序列的算法:
+
+\begin{itemize}
+\item
+\inlcpp{std::ranges::contains()} 检查是否存在某个特定值。
+
+\item
+\inlcpp{std::ranges::contains_subrange()} 检查是否存在传入的子范围。
+\end{itemize}
+
+这些算法定义在头文件 \code{<algorithm>} 中。注意,它们并不直接提供在命名空间 \inlcpp{std} 中。
+
+考虑下面的示例:
+
+\filename{algo/contains.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <array>
+#include <algorithm>
+
+int main()
+{
+  std::vector<int> coll{0, 8, 44, 0, 8, 15, 7};
+
+  // 检查范围是否包含某个特定值:
+  auto val = 42;
+  std::println("{} contains {:<10}: {}", coll, val,
+                                         std::ranges::contains(coll, val));
+
+  // 检查范围是否包含某个特定子序列:
+  std::array sub{0, 8, 15};
+  std::println("{} contains {:<10}: {}",
+               coll, sub,
+               std::ranges::contains_subrange(coll, sub));
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+[0, 8, 44, 0, 8, 15, 7] contains 42        : false
+[0, 8, 44, 0, 8, 15, 7] contains [0, 8, 15]: true
+\end{shell}
+
+除了把范围作为整体传入,也可以传入迭代器和哨兵。例如:
+
+\begin{cpp}
+std::ranges::contains(coll.begin(), coll.end(), 42);
+
+std::ranges::contains_subrange(coll.begin(), coll.end(),
+                                sub.begin(), sub.end());
+\end{cpp}
+
+\inlcpp{std::ranges::contains_subrange()} 支持传入比较谓词,因此还可以检查某个子序列是否具有低于或高于某些值的值,或者范围中的元素与子范围中的元素是否具有特定关系。考虑下面的示例(使用新的 repeat 视图):
+
+\filename{algo/containssub.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <ranges>
+#include <algorithm>
+#include <functional>
+
+int main()
+{
+  std::vector<int> coll{6, 8, 44, 9, 8, 2, 7};
+
+  // 检查范围是否包含三个都大于 10 的元素子序列:
+  std::println("{} has subset of three >10: {}",
+               coll,
+               std::ranges::contains_subrange(coll, std::views::repeat(10, 3),
+                                              std::ranges::greater{}));
+
+  // 检查范围是否包含三个都大于 7 的元素子序列:
+  std::println("{} has subset of three >7: {}",
+               coll,
+               std::ranges::contains_subrange(coll, std::views::repeat(7, 3),
+                                              std::ranges::greater{}));
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+[6, 8, 44, 9, 8, 2, 7] has subset of >10: false
+[6, 8, 44, 9, 8, 2, 7] has subset of >7: true
+\end{shell}
+
+除 \inlcpp{std::ranges::greater{}} 外,也可以传入 \inlcpp{std::greater<>{}}。
+
+注意,C++23 还为字符串新增了成员函数 \inlcpp{contains()}。不过,该成员函数不支持传入不同的比较谓词。因此,对字符串使用 \inlcpp{std::ranges::contains_subrange()} 仍然可能是有意义的。

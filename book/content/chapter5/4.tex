@@ -1,0 +1,9 @@
+% 原文标题: 5.4 Afternotes
+
+修复这个损坏的基于范围的 for 循环,最早由 Thomas J. Gritzan 于 2009 年(!)作为 C++ 核心语言缺陷 900 号提出,见 \url{https://wg21.link/cwg900}。
+
+之所以花了很长时间才修复,是因为 C++ 标准库中的一些“专家”有时难以理解普通程序员的视角(普通程序员认为:在一个控制结构内部,任何东西都不应当被销毁),并且即便面对严重损坏的运行时行为,他们也更看重向后兼容性。
+
+直到 2020 年,Nicolai Josuttis、Victor Zverovich、Filipe Mulonde 和 Arthur O'Dwyer 又提出了一项修复该损坏基于范围的 for 循环的提案,见 \url{https://wg21.link/p2012r0}。
+
+最终被采纳的措辞由 Nicolai Josuttis 和 Joshua Berne 拟定,见 \url{https://wg21.link/p2718r0}。

@@ -1,0 +1,84 @@
+% 原文标题: 2.2 Standard Library Modules in Detail
+
+C++23为C++标准库引入了两个标准模块:
+
+\begin{itemize}
+\item
+模块 \inlcpp{std}
+
+导入C++标准库中所有定义在命名空间 \inlcpp{std} 中的名字和符号。此外，它还导入全局命名空间中由 \inlcpp{<new>} 提供的内存函数的全部声明。
+
+\item
+模块 \inlcpp{std.compat}
+
+导入模块 \inlcpp{std} 的全部内容，此外还导入C包装头文件在全局命名空间中的对应版本。
+\end{itemize}
+
+这意味着:
+
+\begin{itemize}
+\item
+\inlcpp{std::size_t}、\inlcpp{std::int32_t} 和 \inlcpp{std::fopen()} 在两种导入方式下都可用。
+
+\item
+\inlcpp{size_t}、\inlcpp{int32_t} 和 \inlcpp{fopen()}(不带 \inlcpp{std::})只有导入 \inlcpp{std.compat} 时才可用。
+\end{itemize}
+
+还有一些额外的限制，将在下面各小节中说明。
+
+\mySubsubsection{2.2.1}{模块std详解}
+
+通过调用
+
+\begin{cpp}
+import std;
+\end{cpp}
+
+就导入了C++标准头文件中命名空间 \inlcpp{std} 里的一切。这包括像 \inlcpp{<cstdio>} 和 \inlcpp{<cstdint>} 这样的C包装头文件，因此 \inlcpp{std::fopen()}、\inlcpp{std::printf()}、\inlcpp{std::size_t} 和 \inlcpp{std::int32_t} 都是有定义的。
+
+导入模块 \inlcpp{std} 还会导入头文件 \inlcpp{<new>} 在全局命名空间中用于存储分配的所有声明，因此你可以调用各种形式的 \inlcpp{::operator new()} 和 \inlcpp{::operator delete()}。
+
+有些C++标准头文件中的名字和符号并不会因为导入 \inlcpp{std} 而定义:
+
+\begin{itemize}
+\item
+所有宏都缺失。这意味着 \inlcpp{NULL}、\inlcpp{EOF} 和 \inlcpp{stdout} 都不可用。
+
+\item
+头文件 \inlcpp{<cassert>} 的内容缺失。
+
+\item
+头文件 \inlcpp{<version>} 的内容缺失。
+
+\item
+全局命名空间中的所有名字和符号，如 \inlcpp{::fopen()}、\inlcpp{::size_t} 和 \inlcpp{::int32_t}(带或不带 \inlcpp{::})都不可用。
+\end{itemize}
+
+为了能够使用全局命名空间中的名字和符号，你可以改为导入模块 \inlcpp{std.compat}。
+
+有两项特性仍然需要传统头文件:
+
+\begin{itemize}
+\item
+要用 \inlcpp{assert()} 做运行时断言，仍然必须 \code{\#include <cassert>}。原因在于该技术使用了预处理器宏，而这些宏在不同翻译单元中的展开甚至可能不同。
+
+\item
+要处理特性测试宏(根据某个特定C++特性是否可用来决定编译哪段代码)，仍然必须 \code{\#include <version>}。
+\end{itemize}
+
+\mySubsubsection{2.2.2}{模块std.compat详解}
+
+模块 \inlcpp{std.compat} 导入模块 \inlcpp{std} 的全部内容，此外还导入C包装头文件在全局命名空间中的对应版本，如 \inlcpp{::fopen()}、\inlcpp{::size_t} 和 \inlcpp{::int32_t}。
+
+与导入模块 \inlcpp{std} 一样:
+
+\begin{itemize}
+\item
+所有宏都缺失。这意味着 \inlcpp{NULL}、\inlcpp{EOF} 和 \inlcpp{stdout} 仍然都不可用。
+
+\item
+头文件 \inlcpp{<cassert>} 的内容缺失。
+
+\item
+头文件 \inlcpp{<version>} 的内容缺失。
+\end{itemize}

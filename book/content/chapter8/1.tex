@@ -1,0 +1,35 @@
+% 原文标题: 8.1 Introduction of auto() and auto{}
+
+假设你声明了一个以非 const 引用接收参数的函数(它可以是任意类型的任意一种非 const 引用)。例如:
+
+\begin{cpp}
+void foo(auto& arg);
+\end{cpp}
+
+或者:
+
+\begin{cpp}
+void foo(auto&& arg);
+\end{cpp}
+
+如果你传入一个对象,那么在 \inlcpp{foo()} 内部可能会修改这个传入的对象:
+
+\begin{cpp}
+foo(obj);            // may modify obj inside foo()
+\end{cpp}
+
+然而,这并不总是你想要的结果。为确保对象不被修改,你可能希望改为传入一个副本,写法如下:
+
+\begin{cpp}
+auto tmp{obj};
+foo(tmp);              // pass a copy of obj to foo()
+\end{cpp}
+
+借助使用关键字 \inlcpp{auto} 的新方式,可以直接传入一个副本:
+
+\begin{cpp}
+foo(auto(obj));      // pass a copy of obj to foo()
+foo(auto{obj});      // pass a copy of obj to foo()
+\end{cpp}
+
+使用圆括号还是花括号,通常没有区别(在极少数情况下可能存在差异)。

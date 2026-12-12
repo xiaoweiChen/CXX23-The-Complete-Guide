@@ -1,0 +1,22 @@
+% 原文标题: Modules std and std.compat
+
+C++20引入了一项称为模块(module)的新技术，用于把来自多个文件的代码组合成一个逻辑实体(模块、组件)。与类的情况一样，数据封装有助于清晰地定义模块的API。作为一个附带效果，还可以确保模块代码不必被多次编译，即使它被放在“头文件”中也是如此。
+
+C++23现在引入了两个标准模块来覆盖整个C++标准库: \inlcpp{std} 和 \inlcpp{std.compat}。本章介绍并解释它们。
+
+还要注意，该特性需要编译器的特殊支持。编译器必须预编译整个C++标准库，才能把它作为模块提供。在实践中，编译器对模块技术的支持仍然不够理想和自然。因此，本书的示例中我不会使用标准模块。这里不是:
+
+\begin{cpp}
+import std;	// not used in the examples of this book
+\end{cpp}
+
+而是使用必需的头文件。例如:
+
+\begin{cpp}
+#include <iostream>
+#include <print>
+#include <vector>
+#include <ranges>
+
+...
+\end{cpp}

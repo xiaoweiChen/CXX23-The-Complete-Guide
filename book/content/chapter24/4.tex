@@ -1,0 +1,127 @@
+% 原文标题: 24.4 std::start_lifetime_as<>()
+
+C++23 引入了新函数 \inlcpp{start_lifetime_as<>()} 和 \inlcpp{start_lifetime_as_array<>()},用于在对象生命周期不会隐式开始的情形中,正式开始一个对象的生命周期。
+
+\mySubsubsection{24.4.1}{\inlcpp{std::start_lifetime_as<>()} 的动机}
+
+C++20 对对象的生命周期做了一些澄清。这很重要,因为在对象生命周期之外使用它,形式上属于未定义行为。根据这一澄清,对象的生命周期在出现以下任一情形时开始:
+
+\begin{itemize}
+\item
+对象被定义。
+
+\item
+对象用 new 创建。
+
+\item
+对象作为临时对象被创建。
+
+\item
+对象作为联合体的成员被激活。
+
+\item
+调用了一个“隐式创建对象”的操作。这些操作例如:\inlcpp{malloc()}、\inlcpp{calloc()}、\inlcpp{realloc()}、\inlcpp{memcpy()}、\inlcpp{memmove()},为分配器调用 \inlcpp{allocate()},以及 \inlcpp{std::bit_cast<>()}(见 \url{https://wg21.link/p0593r6})。
+\end{itemize}
+
+不过,仍可能出现代码在逻辑上开始了一个对象的生命周期、却没有使用上述任一特性的情况。一个例子是用 \inlcpp{reinterpret_cast<>()} 从外部内存读取对象数据:
+
+\begin{cpp}
+struct Data {
+   int x;
+   int y;
+};
+
+char* buf = getMemoryWithDataObject( ... );                   // 取得已创建 Data 对象的内存
+Data* dp = reinterpret_cast<Data*>(buf);                     // 不开始对象的生命周期
+std::cout << dp->x << '/' << dp->y;                          // 形式上未定义行为
+\end{cpp}
+
+这段代码可以工作,但形式上具有未定义行为。
+
+\mySubsubsection{24.4.2}{使用 \inlcpp{std::start_lifetime_as<>()}}
+
+通过调用 \inlcpp{std::start_lifetime_as<>()}(定义在头文件 \inlcpp{<memory>} 中),可以开始一个对象的生命周期,从而使用它不再是未定义行为:
+
+\begin{cpp}
+#include <memory>
+
+struct Data {
+   int x;
+   int y;
+};
+
+char* buf = getMemoryWithDataObject( ... );                   // 取得已创建 Data 对象的内存
+Data* dp = std::start_lifetime_as<Data>(buf);                // 将其作为有生命周期的对象使用
+std::cout << dp->x << '/' << dp->y;                          // 正确
+\end{cpp}
+
+使用 \inlcpp{std::start_lifetime_as<>()} 不会调用任何构造函数。我们相当于告知编译器:那里已经存在一个对象。如果该对象有子对象,这些子对象不会被隐式创建。
+
+传入的类型必须是隐式生命周期类型(implicit lifetime type),即标量类型、数组、带隐式析构函数的聚合类型,或至少有一个平凡合格构造函数、且有平凡未删除析构函数的类类型。这意味着该类型也可以是静态大小的数组:
+
+\begin{cpp}
+std::start_lifetime_as<Data[8]>(buf)                     // 返回指向静态数组的指针
+\end{cpp}
+
+内存必须按该类型正确对齐。不允许使用不完整类型。
+
+\mySubsubsection{24.4.3}{使用 \inlcpp{std::start_lifetime_as_array<>()}}
+
+通过调用 \inlcpp{std::start_lifetime_as_array<>()},可以开始由 n 个对象组成的动态数组的生命周期:
+
+\begin{cpp}
+#include <memory>
+
+struct Data {
+   int x;
+   int y;
+};
+
+char* buf = getMemoryWithDataArray( ... );            // Data 对象数组的内存
+// 把 buf 用作有生命周期的对象动态数组:
+Data* dp = std::start_lifetime_as_array<Data>(buf, 10);
+for (int i = 0; i < 10; ++i) {
+   std::cout << (dp+i)->x << '/' << (dp+i)->y << '\n'; // 正确
+}
+\end{cpp}
+
+其前置条件和效果与 \inlcpp{std::start_lifetime_as<>()} 相同,只是针对 n 个对象调用。
+
+C++23 要求 n 必须大于 0。不过大小为 0 也能工作;C++26 放宽了这一前置条件,从而也允许 0。
+
+\mySubsubsection{24.4.4}{类型特征 is\_implicit\_lifetime\_v<>}
+
+为支持能够为隐式生命周期类型实现不同代码的泛型代码,C++23 引入了下面这个新的类型特征(类型函数):
+
+\inlcpp{std::is_implicit_lifetime_v<T>}
+
+\begin{itemize}
+\item
+给出 T 是否为隐式生命周期类型。
+
+\item
+这包括(const 或非 const)
+\begin{itemize}
+\item
+标量类型(整数、浮点、枚举类型、原始指针),
+\item
+数组类型,
+\item
+隐式生命周期类类型,即析构函数非用户提供的聚合,或至少有一个平凡合格构造函数、且有平凡未删除析构函数的类。
+\end{itemize}
+
+\item
+该特征要求 T 是完整类型、数组类型或(const)void。
+
+\item
+例如:
+\begin{cpp}
+std::println("{}", std::is_implicit_lifetime_v<int>);                  // true
+std::println("{}", std::is_implicit_lifetime_v<int[10]>);              // true
+std::println("{}", std::is_implicit_lifetime_v<int[]>);                // true
+std::println("{}", std::is_implicit_lifetime_v<std::pair<int, int>>); // true
+std::println("{}", std::is_implicit_lifetime_v<std::optional<int>>);   // true
+std::println("{}", std::is_implicit_lifetime_v<std::string>);          // false
+std::println("{}", std::is_implicit_lifetime_v<std::shared_ptr<int>>); // false
+\end{cpp}
+\end{itemize}

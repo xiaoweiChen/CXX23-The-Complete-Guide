@@ -1,0 +1,172 @@
+% 原文标题: Preface
+
+C++23是现代C++编程的下一次演进，目前最新版本的GCC、Clang和Visual C++几乎已完全支持它。
+
+C++23包含了数量可观的新语言特性和新的库特性。针对每一项特性，本书都说明了它的动机并加以讨论，以便你自己能够使用该特性。
+
+C++23的若干新特性是对C++20引入的关键特性的补充。我并不指望你已经了解C++20的所有方面。因此，本书会解释理解本书所必需的C++20基础知识。关于这些C++20基础的细节，我推荐我的另一本书《C++20 – The Complete Guide》(见 \url{https://www.cppstd20.com})。
+
+\subsection*{增量写作}
+\addcontentsline{toc}{subsection}{增量写作}
+
+本书采用了我现在写书时惯用的方式：
+
+\begin{itemize}
+\item
+我写的是一本有深度的书，涵盖了由不同的程序员和C++工作组发明并提供、且较为复杂的新特性。不过，我可以提问，而且我确实在提问。
+
+\item
+我自己在Leanpub上出版本书，并按需印刷。也就是说，本书是逐步写成的，一旦出现了使发布新版本值得进行的重要改进，我就会发布新版本。
+\end{itemize}
+
+好处在于：
+
+\begin{itemize}
+\item
+你可以从一位有经验的应用开发者和教师那里学习新的语言和库特性；他能够感受到某项特性可能带来的痛苦，有能力提出相关的问题，并且能够解释该特性的动机、它的设计，以及在实践中使用它所带来的全部后果。
+
+\item
+在我仍在学习和写作的过程中，你就已经可以受益于我在C++23上的经验。
+
+\item
+我、本书以及所有读者都能受益于你早期的反馈。
+\end{itemize}
+
+这意味着你也是写作的一部分。所以请帮助我：对缺陷、错误、解释得不好的特性或缺失的内容给出反馈，让我们都能尽可能多地从C++23中获益。
+
+\subsection*{致谢}
+\addcontentsline{toc}{subsection}{致谢}
+
+若没有许许多多人的帮助和支持，本书不可能完成。
+
+首先，我要感谢你，也就是C++社区，是你们让本书成为可能。C++23所有特性令人惊叹的设计、有用的反馈，以及你们的好奇心，是一门成功的语言得以演进的基础。特别要感谢你向我提出并为我解释的所有问题，以及你给出的反馈。
+
+我要特别感谢所有审阅过本书草稿或相应幻灯片并提供宝贵反馈与澄清意见的人。这些审阅显著提高了本书的质量，也再次证明了好东西通常是许多人协作的结果。因此，截至目前(这个名单还在不断增长)，衷心感谢Arnaud Desitter, Javier Estrada, Simon Frischeisen, Mark Hoemmen, Yung-Hsiang Huang, Tomasz Kaminski, Eduardo Madrid, Bo Rydberg, Peter Sommerlad和Victor Zverovich。
+
+此外，我还要感谢C++标准委员会的每一位成员。除了添加新语言和库特性所涉及的全部工作之外，这些专家还花费了许多许多时间向我解释和讨论他们的工作，并且他们是以耐心和热情这么做的。
+
+特别感谢\LaTeX{}社区提供了出色的文本系统，也感谢Frank Mittelbach解决了我的\LaTeX{}问题(这始终是我的错)。
+
+\subsection*{本书版本}
+\addcontentsline{toc}{subsection}{本书版本}
+
+由于本书是增量写成的，下面列出主要更新的历史(最新的在前)：
+
+\begin{itemize}
+\item
+2026-08-09：记录了 \inlcpp{std::generator<>} 的细节。
+
+\item
+2026-08-08：记录了 \inlcpp{std::unreachable()}。
+
+\item
+2026-08-06：记录了将 \inlcpp{std::print()} 与span流一起使用。
+
+\item
+2026-08-05：记录了span流。
+
+\item
+2026-08-03：记录了线程ID的格式化输出。
+
+\item
+2026-08-02：记录了类型特征 \inlcpp{is_implicit_lifetime_v<>}。
+
+\item
+2026-07-31：记录了类型特征 \inlcpp{is_scoped_enum_v<>}。
+
+\item
+2026-07-26：记录了静态operator()、operator[]和静态lambda。
+
+\item
+2026-07-25：记录了函数包装类型 \inlcpp{std::move_only_function<>()}。
+
+\item
+2026-07-24：记录了用于开始对象生命周期的新函数 \inlcpp{std::start_lifetime_as<>()} 和 \inlcpp{std::start_lifetime_as_array<>()}。
+
+\item
+2026-07-22：记录了新的辅助函数 \inlcpp{std::forward_like<>()}。
+
+\item
+2026-07-20：记录了新的折叠算法(泛化的 \inlcpp{std::accumulate()})。
+
+\item
+2026-07-18：新增了关于所有新算法的一章，记录了新算法 \inlcpp{starts_with()}、\inlcpp{ends_with()}、\inlcpp{contains()}、\inlcpp{contains_subrange()}、\inlcpp{find_last()} 系列算法，以及 \inlcpp{iota()}、\inlcpp{shift_left()} 和 \inlcpp{shift_right()} 的 \inlcpp{std::ranges} 版本。
+
+\item
+2026-07-16：记录了辅助函数 \inlcpp{std::byteswap()}。
+
+\item
+2026-07-16：记录了枚举辅助工具 \inlcpp{std::to_underlying()}。
+
+\item
+2026-07-15：记录了新的控制结构 \inlcpp{if consteval}。
+
+\item
+2026-07-12：改进了对 \inlcpp{std::mdspan<>} 的整体描述，并记录了所有细节。
+
+\item
+2026-07-01：记录了属性 \code{[[assume(...)]]}。
+
+\item
+2026-06-29：记录了字符串成员函数 \inlcpp{resize_and_overwrite()}。
+
+\item
+2026-06-29：记录了扁平容器。
+
+\item
+2026-06-23：记录了预处理指令 \code{\#elifdef} 和 \code{\#elifndef}。
+
+\item
+2026-06-23：记录了用于 \inlcpp{std::size_t} 及其对应的有符号类型的新字面量后缀 \inlcpp{uz} 和 \inlcpp{z}。
+
+\item
+2026-06-21：记录了损坏的基于范围的for循环的修复。
+
+\item
+2026-06-20：记录了类 \inlcpp{std::stacktrace}。
+
+\item
+2026-06-19：记录了推导this如何简化CRTP模式。
+
+\item
+2026-06-15：记录了 \code{auto()} 和 \code{auto\{\}}。
+
+\item
+2026-06-10：记录了字符串的新成员函数 \inlcpp{contains()}。
+
+\item
+2026-06-08：记录了推导this作为显式对象参数，以及递归lambda。
+
+\item
+2026-06-05：记录了 \inlcpp{std::mdspan} (细节除外)。
+
+\item
+2026-06-03：记录了模块 \inlcpp{std} 和 \inlcpp{std.compat}，以及由此产生的C++23新“Hello, World”程序。
+
+\item
+2026-06-01：记录了多维下标操作符。
+
+\item
+2026-05-30：本书最初发布的版本。以下特性或多或少得到了完整描述，或至少给出了完整的概念性介绍：
+
+\begin{itemize}
+\item
+使用 \inlcpp{std::print()} 和 \inlcpp{std::println()} 的格式化输出
+
+\item
+\inlcpp{std::expected<>}
+
+\item
+\inlcpp{std::optional<>} 和 \inlcpp{std::expected<>} 的单子操作
+
+\item
+C++视图的基础介绍与概览，结合了C++20和C++23两者的特性
+
+\item
+所有补充视图的细节
+
+\item
+协程接口类型 \inlcpp{std::generator<>}
+\end{itemize}
+
+\end{itemize}

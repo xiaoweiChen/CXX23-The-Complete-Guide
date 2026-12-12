@@ -1,0 +1,217 @@
+% 原文标题: 11.2 std::stacktrace in Detail
+
+本节详细记录 \inlcpp{std::stacktrace<>} 与 \inlcpp{std::stacktrace_entry} 类型。
+
+\mySubsubsection{11.2.1}{类型 std::stacktrace<>}
+
+\inlcpp{std::stacktrace} 类型实际上是类模板 \inlcpp{std::basic_stacktrace<>} 的一个实例化,其 stacktrace 条目使用标准默认分配器:
+
+\begin{cpp}
+namespace std {
+  class stacktrace_entry;
+
+  template<typename AllocatorT>
+  class basic_stacktrace;
+
+  using stacktrace = basic_stacktrace<allocator<stacktrace_entry>>;
+}
+\end{cpp}
+
+其 API 等价于一个由只读 stacktrace 条目组成的 \inlcpp{std::vector<>} 的基本 API:
+
+\begin{itemize}
+\item
+定义了通常的类型别名:
+
+\begin{cpp}
+namespace std {
+  template<typename AllocatorT>
+  class basic_stacktrace {
+   public:
+    using value_type = stacktrace_entry;
+    using const_reference = const stacktrace_entry&;
+    using reference = stacktrace_entry&;
+    using const_iterator = implementation-defined;
+    using iterator = const_iterator;
+    using reverse_iterator = std::reverse_iterator<iterator>;
+    using const_reverse_iterator = std::reverse_iterator<const_iterator>;
+    using difference_type = implementation-defined;
+    using size_type = implementation-defined;
+    using allocator_type = AllocatorT;
+    ...
+  };
+}
+\end{cpp}
+
+\item
+可以用索引或迭代器遍历 stacktrace 条目(仅提供读访问)。
+
+\item
+可以用 \inlcpp{empty()} 和 \inlcpp{size()} 查询 stacktrace 条目的数量。
+
+\item
+可以用全部六个比较运算符比较两个 stacktrace(为此定义了 \inlcpp{operator==} 和 \inlcpp{operator<=>})。
+
+\item
+该类型有默认构造函数。
+
+\item
+可以复制、移动、复制赋值、移动赋值和交换 stacktrace。
+\end{itemize}
+
+以下操作提供了专门支持:
+
+\begin{itemize}
+\item
+可以用静态成员函数 \inlcpp{current()} 创建 stacktrace。
+
+\item
+可以用 \inlcpp{to_string()} 把 stacktrace 转换为 \inlcpp{std::string}。
+
+\item
+可以用 \inlcpp{operator<<} 把 stacktrace 写入输出流。
+
+\item
+提供了格式化器,以便把 stacktrace 传给 \inlcpp{std::format()}、\inlcpp{std::print()} 和 \inlcpp{std::println()}。不支持任何格式说明符。
+
+\item
+提供了作为 \inlcpp{std::hash<>} 实例化的哈希函数对象。
+
+\item
+提供了 PMR stacktrace 类型。
+\end{itemize}
+
+下面详细介绍其中几项特性。
+
+\mySamllsection{静态成员函数 current()}
+
+创建 stacktrace 时,可以跳过若干条目,并在某个深度处停止。例如,考虑下面的代码(对前面的 stacktrace1.cpp 示例稍加修改):
+
+\begin{cpp}
+...
+std::stacktrace st = std::stacktrace::current();
+std::cout << "STACKTRACE: \n" << st << '\n';
+
+std::stacktrace st2 = std::stacktrace::current(2);
+std::cout << "STACKTRACE(2): \n" << st2 << '\n';
+
+std::stacktrace st3 = std::stacktrace::current(2, 3);
+std::cout << "STACKTRACE(2,3): \n" << st3 << '\n';
+...
+\end{cpp}
+
+输出可能如下:
+
+\begin{shell}
+STACKTRACE:
+ 0# find(std::array<int, 2ul> const&, int) at / ... /stacktrace1.cpp:14
+ 1# operator() at / ... /stacktrace1.cpp:37
+ 2# callTest() at / ... /stacktrace1.cpp:40
+ 3# main at / ... /stacktrace1.cpp:45
+ 4#      at :0
+ 5# __libc_start_main at :0
+ 6# _start at :0
+ 7#
+STACKTRACE(2):
+ 2# callTest() at / ... /stacktrace1.cpp:40
+ 3# main at / ... /stacktrace1.cpp:45
+ 4#      at :0
+ 5# __libc_start_main at :0
+ 6# _start at :0
+ 7#
+STACKTRACE(2,3):
+ 2# callTest() at / ... /stacktrace1.cpp:40
+ 3# main at / ... /stacktrace1.cpp:45
+ 4#      at :0
+\end{shell}
+
+\mySamllsection{整体使用 stacktrace}
+
+可以把 stacktrace 转换为字符串,或用输出流、格式化输出将其输出。例如,下面是整体打印 stacktrace 的三种方式:
+
+\begin{cpp}
+// create stacktrace:
+std::stacktrace st = std::stacktrace::current();
+
+// print stacktrace as a whole:
+std::cout << "STACKTRACE: \n" << st << '\n';
+
+// print stacktrace as a whole (using a std::string):
+std::string stString = std::to_string(st);
+std::cout << "STACKTRACE: \n" << stString << '\n';
+
+// print stacktrace as a whole using formatted output:
+std::println("STACKTRACE: \n{}", st);
+\end{cpp}
+
+\mySamllsection{遍历 stacktrace 条目}
+
+可以遍历 stacktrace 条目:
+
+\begin{itemize}
+\item
+使用 \inlcpp{size()} 和索引:
+
+\begin{cpp}
+for (decltype(st.size()) i = 0; i < st.size(); ++i) {
+  std::println(" {}", st[i]);
+}
+\end{cpp}
+
+注意,stacktrace 的大小类型由实现定义(有些平台使用 \inlcpp{unsigned short})。因此我们用 \inlcpp{decltype} 声明 \inlcpp{i},以避免在使用索引运算符时可能出现的警告。
+
+\item
+使用迭代器:
+
+\begin{cpp}
+for (auto pos = st.begin(); pos != st.end(); ++pos) {
+  std::println(" {}", *pos);
+}
+\end{cpp}
+
+这些迭代器是随机访问的 const 迭代器,因为 stacktrace 条目始终是只读的。
+\end{itemize}
+
+\mySubsubsection{11.2.2}{类型 std::stacktrace\_entry}
+
+stacktrace 的元素具有 \inlcpp{std::stacktrace_entry} 类型。每个条目由文件名、行号和描述组成。其内容依赖平台。
+
+\inlcpp{std::stacktrace_entry} 类型提供以下 API:
+
+\begin{itemize}
+\item
+\inlcpp{source_file()} 以 \inlcpp{std::string} 形式返回该条目的文件名。
+
+\item
+\inlcpp{source_line()} 以 \inlcpp{std::uint_least32_t} 形式返回该条目的行号。
+
+\item
+\inlcpp{description()} 以 \inlcpp{std::string} 形式返回该条目平台相关的描述。
+
+\item
+\inlcpp{native_handle()} 以原始的平台相关 stacktrace 数据类型返回该条目;返回值类型为 \inlcpp{std::stacktrace_entry::native_handle_type}。
+
+\item
+可以用 \inlcpp{to_string()} 把 stacktrace 条目转换为 \inlcpp{std::string}。
+
+\item
+可以用 \inlcpp{operator<<} 把 stacktrace 条目写入输出流。
+
+\item
+提供了格式化器,以便把 stacktrace 条目传给 \inlcpp{std::format()}、\inlcpp{std::print()} 和 \inlcpp{std::println()}。作为格式说明符,可以传入最小宽度、对齐方式(默认右对齐)和填充字符。
+
+\item
+提供了作为 \inlcpp{std::hash<>} 实例化的哈希函数对象。
+
+\item
+可以用全部六个比较运算符比较两个 stacktrace 条目(为此定义了 \inlcpp{operator==} 和 \inlcpp{operator<=>})。
+
+\item
+该类型有默认构造函数,创建一个空条目。
+
+\item
+\inlcpp{operator bool()} 在条目非空时返回 \inlcpp{true}。
+
+\item
+可以复制并赋值一个 stacktrace 条目。
+\end{itemize}

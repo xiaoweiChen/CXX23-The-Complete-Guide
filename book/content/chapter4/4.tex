@@ -1,0 +1,76 @@
+% 原文标题: 4.4 Small Formatting Extensions
+
+C++23 为格式化输出提供了若干小型的附加扩展。
+
+\mySubsubsection{4.4.1}{格式化 std::thread::id}
+
+C++23 提供了对线程 ID 做格式化的能力。例如:
+
+\begin{cpp}
+#include <print>
+#include <thread>
+...
+std::cout << std::format("thread {}\n", std::this_thread::get_id());
+std::println("thread {}", std::this_thread::get_id());
+\end{cpp}
+
+输出是平台相关的,但应当与下面的写法结果相同:
+
+\begin{cpp}
+std::cout << "thread " << std::this_thread::get_id() << '\n';
+\end{cpp}
+
+作为格式说明符,只能传入最小宽度、对齐方式(默认右对齐)和填充字符。因此无法强制使用十六进制或十进制输出。
+
+下面是一个示例:
+
+\filename{format/formatid.cpp}
+
+\begin{cpp}
+#include <print>
+#include <thread>
+
+int main()
+{
+  auto printThreadID = [] {
+    std::println("We are in thread {:15}", std::this_thread::get_id());
+  };
+
+  // print main thread ID:
+  printThreadID();
+
+  // starts threads that print their thread ID:
+  std::jthread t1{printThreadID};
+  std::jthread t2{printThreadID};
+
+  // wait for the end of the threads:
+  t1.join();
+  t2.join();
+}
+\end{cpp}
+
+根据平台上线程 ID 的书写方式,输出可能如下:
+
+\begin{shell}
+We are in thread              0xa00000010
+We are in thread              0xa000265f0
+We are in thread              0xa000266f0
+\end{shell}
+
+也可能输出如下:
+
+\begin{shell}
+We are in thread                         30512
+We are in thread                           820
+We are in thread                         22236
+\end{shell}
+
+\mySubsubsection{4.4.2}{概念 std::formattable}
+
+针对格式化器的要求,新增了一个概念 \inlcpp{std::formattable<>}。它的参数是要检查的类型,以及目标格式化所用的字符类型:
+
+\begin{cpp}
+static_assert(std::formattable<MyInt, char>); // true with the definition above
+\end{cpp}
+
+注意,对于任意类型 \inlcpp{T}, \inlcpp{std::formattable<T, char>} 和 \inlcpp{std::formattable<const T, char>} 可能不同。

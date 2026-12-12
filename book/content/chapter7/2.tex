@@ -1,0 +1,205 @@
+% 原文标题: 7.2 How to Benefit From Deducing this
+
+到目前为止,你还没有看到把 this 推导为显式对象参数带来什么实际好处。当有些事情用参数来处理,比处理隐式传入的对象更容易时,好处就会出现。
+
+\mySubsubsection{7.2.1}{合并 const 与非 const 重载}
+
+很多时候,提供成员或元素访问的成员函数会针对 const 对象和非 const 对象分别重载。一个典型例子是集合或容器类的下标操作符。
+
+该操作符可能实现如下(完整示例见 \inlcpp{lang/collection0.cpp}):
+
+\begin{cpp}
+template<typename ValT>
+class Collection {
+ public:
+  ...
+  // subscript operator for const and non-const collections:
+  const auto& operator[] (int idx) const {
+    return values[idx];
+  }
+  auto& operator[] (int idx) {
+    return values[idx];
+  }
+  ...
+};
+\end{cpp}
+
+由于返回类型不同,我们需要两份实现。由于区别仅在于调用成员操作符所针对对象的类型,因此必须借助参数之后的限定符来重载该成员函数。
+
+通过把下标操作符声明为以 this 作为显式对象参数,只需一个成员函数就能完成同样的事情。下面是一个简单示例(完整示例见 \inlcpp{lang/collection1.cpp}):
+
+\begin{cpp}
+template<typename ValT>
+class Collection {
+ public:
+  ...
+  // subscript operator for const and non-const collections:
+  auto& operator[] (this auto&& self, int idx) {
+    return self.values[idx];
+  }
+  ...
+};
+\end{cpp}
+
+诀窍在于:这个下标操作符定义对集合的类型是泛化的,因此可以同时覆盖操作符的 const 版本和非 const 版本。注意,\inlcpp{self} 必须声明为通用/转发引用,以便也能对临时对象和其他右值调用该下标操作符。
+
+使用 \inlcpp{auto} 还是真正的模板参数,都没有关系。上面的定义等价于下面的写法:
+
+\begin{cpp}
+template<typename ValT>
+class Collection {
+ public:
+  ...
+  // subscript operator for const and non-const collections:
+  template<typename CollT>
+  auto& operator[] (this CollT&& self, int idx) {
+    return self.values[idx];
+  }
+  ...
+};
+\end{cpp}
+
+\mySubsubsection{7.2.2}{合并四种引用重载}
+
+对于某些泛型类型,甚至可能需要针对声明引用限定符的全部四种可能方式,分别重载成员函数。标准类型 \inlcpp{std::optional<>} 就是一个例子。它的成员函数 \inlcpp{value()} 声明如下:
+
+\begin{cpp}
+namespace std {
+  template<typename ValueT>
+  class optional {
+   public:
+    ...
+    constexpr ValueT& value() &;                            // for non-const lvalues
+    constexpr const ValueT& value() const &;                // for const lvalues
+    constexpr ValueT&& value() &&;                          // for non-const rvalues
+    constexpr const ValueT&& value() const &&;              // for const rvalues
+    ...
+  };
+}
+\end{cpp}
+
+关键在于,\inlcpp{value()} 的返回类型既取决于被调用对象的类型,也取决于其值类别:
+
+\begin{itemize}
+\item
+把 const 传播到返回值。
+
+\item
+对右值返回右值引用,从而把移动语义传播到返回值。
+\end{itemize}
+
+在 C++23 之前,我们必须重载四个成员函数,而它们做的事情几乎都一样:
+
+\begin{cpp}
+namespace std {
+  template<typename ValueT>
+  class optional {
+    ...
+    constexpr ValueT& value() & {                           // for non-const lvalues
+      if (has_value()) return m_value;
+      throw std::bad_optional_access();
+    }
+    constexpr const ValueT& value() const& {                // for const lvalues
+      if (has_value()) return m_value;
+      throw std::bad_optional_access();
+    }
+    constexpr ValueT&& value() && {
+      if (has_value()) return std::move(m_value);        // for non-const rvalues
+      throw std::bad_optional_access();
+    }
+    constexpr const ValueT&& value() const&& {            // for const rvalues
+      if (has_value()) return std::move(m_value);
+      throw std::bad_optional_access();
+    }
+    ...
+  };
+}
+\end{cpp}
+
+通过把 this 推导为显式对象参数,一个泛型成员函数就可以利用完美转发实现全部四种情况:
+
+\begin{cpp}
+namespace std {
+  template<typename ValueT>
+  class optional {
+    ...
+    template<typename SelfT>
+    constexpr auto&& value(this SelfT&& self) {
+      if (self.has_value()) {
+        return std::forward<SelfT>(self).m_value;
+      }
+      throw std::bad_optional_access();
+    }
+    ...
+  };
+}
+\end{cpp}
+
+注意,为保持向后兼容,\inlcpp{std::optional<>} 的规范在 C++23 中并未改动;但存在类似问题的新类,现在就可以采用这种新方式。
+
+不过,新类型 \inlcpp{std::expected<>} 同样有这样的 \inlcpp{value()} 成员函数,却仍然没有合并为一个泛型成员函数,因为抛出语句处理意外值的方式各不相同。
+
+\mySubsubsection{7.2.3}{按值传递 this}
+
+声明显式对象参数时,可以使用声明一个参数所允许的全部特性。一种选择是把 this 声明为按值传递。这样一来,在成员函数内部处理的是调用成员函数所针对对象的一个副本。这个副本可能是一次移动,甚至可能被优化消除。
+
+除了避免在成员函数内部创建局部副本之外,出于性能原因,按值传递 this 有时也会带来好处。原因是:对小对象而言,按值传递往往能生成更好的汇编代码。下面是取自 Sy Brand 博客的一个例子:\url{https://devblogs.microsoft.com/cppblog/cpp23-deducing-this/}
+
+\begin{itemize}
+\item
+考虑一个使用传统成员函数的小对象:
+
+\begin{cpp}
+struct MyInt1 {
+  int value = 0;
+  void print() const;
+};
+\end{cpp}
+
+这样调用:
+
+\begin{cpp}
+MyInt1 mi{17};
+mi.print();
+\end{cpp}
+
+会生成类似下面的汇编代码:
+
+\begin{shell}
+sub       rsp, 24
+lea       rdi, [rsp+12]
+mov       DWORD PTR [rsp+12], 17
+call      "MyInt1::print() const"
+add       rsp, 24
+\end{shell}
+
+这段代码在栈上分配并释放内存(通过 sub 和 add),以便把用 17 初始化的对象的地址传给 \inlcpp{print()}。
+
+\item
+当把 \inlcpp{print()} 声明为按值接收 this 时:
+
+\begin{cpp}
+struct MyInt2 {
+  int value = 0;
+  void print(this MyInt2);       // NOTE: takes MyInt2 object by value
+};
+\end{cpp}
+
+同样的调用:
+
+\begin{cpp}
+MyInt2 mi{17};
+mi.print();
+\end{cpp}
+
+会生成类似下面的汇编代码:
+
+\begin{shell}
+mov       edi, 17
+jmp       "MyInt2::print(this MyInt2)"
+\end{shell}
+
+我们只需把 17 存入相应寄存器,然后跳转(jmp)到 \inlcpp{print()} 函数。由于不是按引用传递 this,无需在栈上分配任何东西,因此可以直接调用 \inlcpp{print()},而不必在调用之后再释放栈空间。
+\end{itemize}
+
+注意,只有当成员函数 \inlcpp{print()} 仅声明而没有实现为内联函数时,生成的汇编代码才会出现这种差异。否则,编译器可以看出对象地址并未被使用,通常会生成相同的汇编代码。

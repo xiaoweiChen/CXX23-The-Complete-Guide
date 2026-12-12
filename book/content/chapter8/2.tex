@@ -1,0 +1,215 @@
+% 原文标题: 8.2 Example of Using auto() or auto{}
+
+通常,当你需要传入副本而不是原始对象时(尤其是在泛型代码中),\inlcpp{auto()} 或 \inlcpp{auto{}} 才有意义。一般来说,这种需求你自己就能察觉出来。不过,下面我们来看几个典型用例。
+
+\mySubsubsection{8.2.1}{避免传入可能在调用过程中被修改的值}
+
+考虑下面的函数:
+
+\filename{lang/replaceprefixes.hpp}
+
+\begin{cpp}
+template<typename CollT>
+void replacePrefixesWith(CollT& coll, const std::string& prefix,
+                          const std::string& replacement)
+{
+  for (auto& elem : coll) {
+    if (elem.starts_with(prefix)) {
+      elem.replace(0, prefix.size(), replacement);
+    }
+  }
+}
+\end{cpp}
+
+使用这个函数,可以替换集合中各元素的前缀。例如,我们把前缀 /tmp 替换为一个点号:
+
+\filename{lang/replace1.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include "replaceprefixes.hpp"
+
+int main()
+{
+  std::vector<std::string> coll{"/tmp", "/tmp/a", "/tmp/b"};
+  std::println("before: {}", coll);
+
+  replacePrefixesWith(coll, "/tmp", ".");
+  std::println("after: {}", coll);
+}
+\end{cpp}
+
+程序运行正常,输出如下:
+
+\begin{shell}
+before: ["/tmp", "/tmp/a", "/tmp/b"]
+after: [".", "./a", "./b"]
+\end{shell}
+
+然而,如果传入 \inlcpp{coll} 的第一个元素(它同样是 /tmp),该函数就不再正常工作:
+
+\filename{lang/replace2.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include "replaceprefixes.hpp"
+
+int main()
+{
+  std::vector<std::string> coll{"/tmp", "/tmp/a", "/tmp/b"};
+  std::println("before: {}", coll);
+
+  replacePrefixesWith(coll, coll[0], ".");
+  std::println("after: {}", coll);
+}
+\end{cpp}
+
+此时程序的输出如下:
+
+\begin{shell}
+before: ["/tmp", "/tmp/a", "/tmp/b"]
+after: [".", "/tmp/a", "/tmp/b"]
+\end{shell}
+
+问题在于:保存待替换前缀的参数引用指向 \inlcpp{coll} 内部,因此随着第一个元素被替换,待替换的字符串也随之改变。其他元素就无法再被替换了。
+
+为确保传入的前缀在替换过程中不会被修改,必须传入第一个元素的一份副本;使用 \inlcpp{auto()} 或 \inlcpp{auto{}} 即可做到:
+
+\filename{lang/replace3.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include "replaceprefixes.hpp"
+
+int main()
+{
+  std::vector<std::string> coll{"/tmp", "/tmp/a", "/tmp/b"};
+  std::println("before: {}", coll);
+
+  replacePrefixesWith(coll, auto(coll[0]), ".");
+  std::println("after: {}", coll);
+}
+\end{cpp}
+
+现在替换再次正常工作,程序输出如下:
+
+\begin{shell}
+before: ["/tmp", "/tmp/a", "/tmp/b"]
+after: [".", "./a", "./b"]
+\end{shell}
+
+请注意,如果使用引用类型代替普通引用,也会遇到同样的问题。下面这种使用普通字符串视图的声明存在同样的问题:
+
+\begin{cpp}
+template<typename CollT>
+void replacePrefixesWith(CollT& coll, std::string_view prefix,
+                          std::string_view replacement)
+{
+  for (auto& elem : coll) {
+    if (elem.starts_with(prefix)) {
+      elem.replace(0, prefix.size(), replacement);
+    }
+  }
+}
+\end{cpp}
+
+这里看起来是按值传递,实际上并不是。
+
+\mySubsubsection{8.2.2}{避免传入生命周期有限的值}
+
+作为使用 \inlcpp{auto()} 或 \inlcpp{auto{}} 的另一个例子,考虑下面这个使用视图的程序:
+
+\filename{lang/autoviews.cpp}
+
+\begin{cpp}
+#include <print>
+#include <list>
+#include <ranges>
+
+int main()
+{
+  std::list values{0, 8, 15, 47, 11, 1};
+  std::println("values: {}", values);
+
+  // init views with every second element of values:
+  auto v2ndRef = values | std::views::stride(2);                   // refer to values
+  auto v2ndCpy = auto{values} | std::views::stride(2);             // copy values
+
+  std::println("v2ndRef: {}", v2ndRef);
+  std::println("v2ndCpy: {}\n", v2ndCpy);
+
+  // modify values:
+  values.push_front(7);
+  std::println("values:           {}", values);
+
+  std::println("v2ndRef: {}", v2ndRef);                            // modified
+  std::println("v2ndCpy: {}\n", v2ndCpy);                          // as before
+}
+\end{cpp}
+
+程序的输出如下:
+
+\begin{shell}
+values: [0, 8, 15, 47, 11, 1]
+v2ndRef: [0, 15, 11]
+v2ndCpy: [0, 15, 11]
+
+values: [7, 0, 8, 15, 47, 11, 1]
+v2ndRef: [7, 8, 47, 1]
+v2ndCpy: [0, 15, 11]
+\end{shell}
+
+一方面,我们初始化一个视图,使其只使用范围 \inlcpp{values} 中每隔一个的元素,然后在再次使用该视图之前修改 \inlcpp{values}:
+
+\begin{cpp}
+std::list values{0, 8, 15, 47, 11, 1};
+...
+auto v2ndRef = values | std::views::stride(2);                     // refer to values
+std::println("v2ndRef: {}", v2ndRef);
+
+values.push_front(7);
+std::println("v2ndRef: {}", v2ndRef);                             // modified
+\end{cpp}
+
+程序这一部分的输出为:
+
+\begin{shell}
+values: [0, 8, 15, 47, 11, 1]
+v2ndRef: [0, 15, 11]
+
+values: [7, 0, 8, 15, 47, 11, 1]
+v2ndRef: [7, 8, 47, 1]
+\end{shell}
+
+另一方面,我们使用 \inlcpp{auto()} 初始化一个视图,使其与 \inlcpp{values} 解耦、完成相同的工作:
+
+\begin{cpp}
+std::list values{0, 8, 15, 47, 11, 1};
+std::println("values: {}", values);
+
+auto v2ndCpy = auto{values} | std::views::stride(2);              // copy values
+std::println("v2ndCpy: {}\n", v2ndCpy);
+
+values.push_front(7);
+std::println("v2ndCpy: {}\n", v2ndCpy);                           // as before
+\end{cpp}
+
+对于这一部分,我们得到如下输出:
+
+\begin{shell}
+values: [0, 8, 15, 47, 11, 1]
+v2ndCpy: [0, 15, 11]
+
+values: [7, 0, 8, 15, 47, 11, 1]
+v2ndCpy: [0, 15, 11]
+\end{shell}
+
+注意,\inlcpp{values} 的临时副本被移动进了 stride 视图。实际上,它先被移动进一个持有所有权的视图,再由该视图移动进 stride 视图。细节参见有关面向临时范围的视图一节。
+
+当所引用范围的生命周期有限,或者视图会缓存元素时,这类技巧就变得重要。一般来说,总是临时按需使用视图更好;不过这个程序已经足以演示 \inlcpp{auto()} 的效果。

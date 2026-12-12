@@ -1,0 +1,180 @@
+% 原文标题: 7.4 The Compile Time Object Type and the CRTP Pattern
+
+把 this 推导为显式对象参数,带来了一种能力:在编译期就能看到调用成员函数所针对对象的确切类型。这使程序员可以用另一种方式实现 CRTP 模式。
+
+\mySubsubsection{7.4.1}{成员函数中的编译期对象类型}
+
+考虑下面的代码:
+
+\filename{lang/thisself.cpp}
+
+\begin{cpp}
+#include <iostream>
+
+class Base {
+ public:
+  // member function with traditional *this:
+  void mem() {
+    if constexpr (std::same_as<decltype(this), Base*>) {
+      std::cout << "Base::mem() compiles for *this of type 'Base'\n";
+    }
+    else {
+      std::cout << "Base::mem() compiles for *this of a DERIVED type\n";
+    }
+  }
+
+  // member function with deduced object parameter:
+  void ded(this auto& self) {
+    if constexpr (std::same_as<std::remove_cvref_t<decltype(self)>, Base>) {
+      std::cout << "Base::ded() compiles for self of 'Base' type\n";
+    }
+    else {
+      std::cout << "Base::ded() compiles for self of a DERIVED type\n";
+    }
+  }
+};
+
+class Der : public Base {
+};
+
+int main()
+{
+  Der d;
+  d.mem();         // call member function with implicit object *this
+  d.ded();         // call member function with explicit object parameter
+}
+\end{cpp}
+
+输出可能如下:
+
+\begin{shell}
+Base::mem() compiles for *this of type 'Base'
+Base::ded() compiles for self of a DERIVED type
+\end{shell}
+
+可以看到,概念 \inlcpp{std::same_as} 分别在编译期检查 \inlcpp{*this} 和 \inlcpp{self} 的类型。当我们用传统语法对派生类型 \inlcpp{Der} 的对象调用成员函数时,\inlcpp{*this} 在编译期始终是指向 \inlcpp{Base} 的指针:
+
+\begin{cpp}
+Der d;
+d.mem();     // compile-time type of this is Base*
+\end{cpp}
+
+这种情况下,输出为:
+
+\begin{shell}
+Base::mem() compiles for *this of type 'Base'
+\end{shell}
+
+然而,当我们使用带显式对象参数 \inlcpp{self} 的新语法时,这个参数在编译期具有派生类型:
+
+\begin{cpp}
+Der d;
+d.ded();     // compile-time type of self is Der&
+
+const Der cd;
+cd.ded(); // compile-time type of self is const Der&
+\end{cpp}
+
+因此,两次调用的输出都是:
+
+\begin{shell}
+Base::ded() compiles for self           of a DERIVED type
+\end{shell}
+
+\mySubsubsection{7.4.2}{实现 CRTP 模式的新方式}
+
+在编译期获知对象的派生类型,是 CRTP 模式(奇异递归模板模式,Curiously Recurring Template Pattern)的关键做法。该模式用于实现一种静态多态:能够调用派生类对象正确的非虚函数。
+
+例如:
+
+\filename{lang/crtp.cpp}
+
+\begin{cpp}
+#include <iostream>
+
+template<typename DerivedT>
+class Base
+{
+ public:
+  void callFoo() {
+    static_cast<DerivedT*>(this)->foo(); // calls the foo() member for the derived object type
+  }
+};
+
+class D1 : public Base<D1>
+{
+ public:
+  void foo() {     // foo() of derived type D1
+    std::cout << "D1::foo()\n";
+  }
+};
+
+class D2 : public Base<D2>
+{
+ public:
+  void foo() {     // foo() of derived type D2
+    std::cout << "D2::foo()\n";
+  }
+};
+
+int main()
+{
+  D1 d1;
+  d1.callFoo();      // calls D1::foo() via Base::callFoo()
+
+  D2 d2;
+  d2.callFoo();     // calls D2::foo() via Base::callFoo()
+}
+\end{cpp}
+
+通过把 \inlcpp{this} 转换为指向派生类型模板参数的指针,\inlcpp{callFoo()} 调用派生类型的成员函数 \inlcpp{foo()}。它要求每个派生类型都把自身作为模板参数传给基类。
+
+程序的输出如下:
+
+\begin{shell}
+D1::foo()
+D2::foo()
+\end{shell}
+
+借助把 this 作为显式对象参数传递的特性,CRTP 模式可以在不把派生类型传给基类模板的情况下实现。得到的代码如下:
+
+\filename{lang/thiscrtp.cpp}
+
+\begin{cpp}
+#include <iostream>
+
+class Base
+{
+ public:
+  void callFoo(this auto&& self) {
+    self.foo();    // calls the foo() member for the derived object type
+  }
+};
+
+class D1 : public Base
+{
+ public:
+  void foo() {     // foo() of derived type D1
+    std::cout << "D1::foo()\n";
+  }
+};
+
+class D2 : public Base
+{
+ public:
+  void foo() {     // foo() of derived type D2
+    std::cout << "D2::foo()\n";
+  }
+};
+
+int main()
+{
+  D1 d1;
+  d1.callFoo();      // calls D1::foo() via Base::callFoo()
+
+  D2 d2;
+  d2.callFoo();     // calls D2::foo() via Base::callFoo()
+}
+\end{cpp}
+
+基类中不再需要模板参数,因此派生类也不再需要把自己的类型传给基类。

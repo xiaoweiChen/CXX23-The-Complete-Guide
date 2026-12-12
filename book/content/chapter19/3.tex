@@ -1,0 +1,66 @@
+% 原文标题: 19.3 std::mdspan with No Elements or Zero Dimensions
+
+\inlcpp{std::mdspan} 中某个维度的大小(\inlcpp{extent()})可以为零。这同时适用于动态 extent 和静态 extent 的 mdspan。
+
+此外,\inlcpp{std::mdspan} 的维度数(\inlcpp{rank()})可以为零。这种情况下,\inlcpp{size()} 为 1,且该 mdspan 不为空。
+
+考虑下面的程序:
+
+\filename{mdspan/mdspan0.cpp}
+
+\begin{cpp}
+#include <print>
+#include <mdspan>
+
+int main()
+{
+  std::array arr{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+
+  // mdspan with 1 dimension and no elements:
+  std::mdspan mds1{arr.data(), 0};
+  std::println("rank: {}", mds1.rank());
+
+  std::println("size: {}", mds1.size());
+  std::println("empty: {}\n", mds1.empty());
+
+  // mdspan with 1 dimension and no elements and fixed extent:
+  std::mdspan<int, std::extents<std::size_t, 0>> mdsf1{arr.data()};
+  std::println("rank: {}", mdsf1.rank());
+  std::println("size: {}", mdsf1.size());
+  std::println("empty: {}\n", mdsf1.empty());
+
+  // mdspan with 0 dimensions:
+  std::mdspan mds0{arr.data()};
+  std::println("rank: {}", mds0.rank());
+  std::println("size: {}", mds0.size());
+  std::println("empty: {}\n", mds0.empty());
+
+  // mdspan with 0 dimensions and fixed extent:
+  std::mdspan<int, std::extents<std::size_t>> mdsf0{arr.data()};
+  std::println("rank: {}", mdsf0.rank());
+  std::println("size: {}", mdsf0.size());
+  std::println("empty: {}\n", mdsf0.empty());
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+rank: 1
+size: 0
+empty: true
+
+rank: 1
+size: 0
+empty: true
+
+rank: 0
+size: 1
+empty: false
+
+rank: 0
+size: 1
+empty: false
+\end{shell}
+
+零维 mdspan 的大小为 1,其依据是:可以把 2 个维度想象成定义一个矩形,1 个维度定义一条直线,0 个维度定义一个点,而点仍然有一个大小。\footnote{感谢 Hewill Kang 指出这一点。}

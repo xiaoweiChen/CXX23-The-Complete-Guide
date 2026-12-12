@@ -1,0 +1,33 @@
+% 原文标题: 23.2 Helper std::byteswap()
+
+C++23 提供了一个新的辅助函数 \inlcpp{std::byteswap()},用于交换整数值的字节序。这有助于在字节序不同的平台之间传输数据。
+
+考虑下面的示例:
+
+\filename{lib/byteswap.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <bitset>
+#include <limits>
+#include <bit>     // 用于 std::byteswap()
+
+
+int main()
+{
+  unsigned x = 128 + 1;             // 置位第 1 和第 8 位的值
+  std::cout << std::bitset<std::numeric_limits<unsigned>::digits>{x} << '\n';
+
+   unsigned y = std::byteswap(x);    // 交换字节
+   std::cout << std::bitset<std::numeric_limits<unsigned>::digits>{y} << '\n';
+}
+\end{cpp}
+
+输出与平台相关,可能如下:
+
+\begin{shell}
+00000000000000000000000010000001
+10000001000000000000000000000000
+\end{shell}
+
+该函数定义在头文件 \inlcpp{<bit>} 中。不支持带填充位的整数值。该函数可在编译期使用。

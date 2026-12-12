@@ -1,0 +1,20 @@
+
+
+\mySamllsection{值类别，value category}
+对表达式的分类。传统的值类别左值和右值继承自编程语言 C。C++11 引入了额外的类别，因此 C++ 现在有以下主要值类别：
+\begin{itemize}
+\item prvalue（纯右值），用于初始化对象（包括形参）的值
+\item lvalue（可定位值），可以取其地址的对象
+\item xvalue（即将消亡的值，eXpiring value），不再需要其值的对象（通常是用 \inlcpp{std::move()} 标记的对象）
+\end{itemize}
+此外，C++ 还有以下组合值类别：
+\begin{itemize}
+\item glvalue（泛化左值），表示“要么是 lvalue，要么是 xvalue”
+\item rvalue（可读值），表示“要么是 prvalue，要么是 xvalue”
+\end{itemize}
+
+\mySamllsection{变量模板，variable template}
+一种泛型变量。它允许我们用特定类型或值替换模板参数，从而定义变量或静态成员。
+
+\mySamllsection{变参模板，variadic template}
+带有一个模板参数、可表示任意数量类型或值的模板。

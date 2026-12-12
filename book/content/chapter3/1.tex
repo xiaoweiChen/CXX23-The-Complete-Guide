@@ -1,0 +1,223 @@
+% 原文标题: 3.1 Basics of Formatted Output Since C++20
+
+C++20引入了一种使用 \inlcpp{std::format()} 的格式化输出新形式。它允许程序员在一个字符序列中放置数量可变的对象和值，并使用格式说明符指定最小宽度、填充字符和对齐方式等。
+
+在讨论C++23的扩展之前，我们先回顾一下C++20引入的格式化库的一些基础知识。细节可参阅我的《C++20 – The Complete Guide》(见 \url{https://www.cppstd20.com})。
+
+\mySubsubsection{3.1.1}{C++20格式化输出的第一个示例}
+
+每个格式化输出的基础都是格式串，它用一对花括号为每个需要放入输出的参数占位。下面是一个简单示例:
+
+\begin{cpp}
+#include <format>
+...
+std::string str = "hello";
+...
+std::cout << std::format("String '{}' has {} characters\n", str, str.size());
+\end{cpp}
+
+第一个示例的输出如下:
+
+\begin{shell}
+String 'hello' has 5 characters
+\end{shell}
+
+\inlcpp{std::format()} 定义在 \inlcpp{<format>} 中。它接收一个编译期格式串(字符串字面量、\inlcpp{constexpr char*} 或 \inlcpp{constexpr string view})，其中 \code{\{\dots\}} 是下一个参数值的占位符。\inlcpp{std::format()} 产生一个 \inlcpp{std::string}，通常写入 \inlcpp{std::cout} 这样的输出流。
+
+在左花括号之后还可以指定一个可选的整数值，用以指定参数索引，从而可以按不同顺序处理参数，或多次使用参数。例如:
+
+\begin{cpp}
+std::cout << std::format("{1} is the size of string '{0}'\n", str, str.size());
+\end{cpp}
+
+输出如下:
+
+\begin{shell}
+5 is the size of string 'hello'
+\end{shell}
+
+注意，不必在格式串中显式指定参数类型，这意味着可以很容易地在泛型代码中使用 \inlcpp{std::format()}。考虑下面的示例:
+
+\begin{cpp}
+void output2(const auto& arg1, const auto& arg2)
+{
+  std::cout << std::format("args: {} and {}\n", arg1, arg2);
+}
+\end{cpp}
+
+若这样调用:
+
+\begin{cpp}
+output2(7.7, true);
+output2("hello", '?');
+\end{cpp}
+
+输出如下:
+
+\begin{shell}
+args: 7.7 and true
+args: hello and ?
+\end{shell}
+
+\mySubsubsection{3.1.2}{格式说明符}
+
+在格式串的花括号内，可以指定格式化细节，例如最小宽度、对齐，或数值类型相关的方面(如是否使用十六进制或科学计数法)。这些格式化细节以冒号开头。例如，可以这样定义最小字段宽度:
+
+\begin{cpp}
+std::format("val: {:7}", 42)                  // yields "val:      42"
+std::format("val: {:7}", 42.0)                // yields "val:      42"
+std::format("val: {:7}", 'x')                 // yields "val: x      "
+std::format("val: {:7}", true)                // yields "val: true   "
+\end{cpp}
+
+注意，不同类型有不同的默认对齐。还要注意，对于 \inlcpp{bool}，输出的是 \inlcpp{false} 和 \inlcpp{true}，而不是像 iostream 的 \inlcpp{operator<<} 那样输出 0 和 1。
+
+还可以指定类型相关的方面，例如浮点值小数点后的位数、二进制/十进制输出，或截断字符串字符:
+
+\begin{cpp}
+std::format("val: {:7.2f}", 42.0);             // yields "val:   42.00"
+std::format("val: {:7b}", 1000);               // yields "val: 1111101000"
+std::format("val: {:7d}", true)                // yields "val: 1      "
+std::format("val: {:7.3}", "Summer")           // yields "val: Sum    "
+\end{cpp}
+
+在最小宽度之前，还可以指定具体对齐(\code{<} 左对齐，\code{\string^} 居中，\code{>} 右对齐)和填充字符:
+
+\begin{cpp}
+std::format("val: {:*<7}", 42)                 // yields "val: 42*****"
+std::format("val: {:*>7}", 42)                 // yields "val: *****42"
+std::format("val: {:*^7}", 42)                 // yields "val: **42***"
+\end{cpp}
+
+使用相同的参数索引可以(以不同方式)两次使用同一参数:
+
+\begin{cpp}
+std::format("{0}: {0:+07d}", '?')              // yields "?: +000063"
+\end{cpp}
+
+\mySubsubsection{3.1.3}{国际化}
+
+也支持与本地化环境相关的输出(前提是操作系统支持)。强制使用千位分隔符是本地化输出的一个例子:
+
+\filename{format/formatloc.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <string>
+#include <locale>
+#include <format>
+
+// define facet of locale with thousands separator:
+struct ThousandsSep : std::numpunct<char> {
+  char do_decimal_point() const override { return '.'; }     // decimal point is dot
+  char do_thousands_sep() const override { return ','; }     // separate with commas
+  std::string do_grouping() const override { return "\3"; }  // every 3 digits
+};
+
+int main()
+{
+  // patch std::cout locale to use thousands separator:
+  std::locale locThSep{std::cout.getloc(), new ThousandsSep{}};
+  std::cout.imbue(locThSep);
+
+  // use locale to print numeric values:
+  std::cout << std::format("{:10} {:16}\n", 1000000, 12345678.9999);
+  std::cout << std::format(locThSep, "{:10} {:16}\n", 1000000, 12345678.9999);
+  std::cout << std::format(locThSep, "{:10L} {:16L}\n", 1000000, 12345678.9999);
+}
+\end{cpp}
+
+首先需要一个 \inlcpp{std::locale}(自C++98起可用的类型)。这里创建一个新的本地化环境，用相应的方面(称为facet)修补 \inlcpp{std::cout} 的标准本地化环境，使其每三位数字打印一个千位分隔符:
+
+\begin{cpp}
+// define locale facet with thousands separator:
+struct ThousandsSep : std::numpunct<char> {
+  char do_decimal_point() const override { return '.'; }     // decimal point is dot
+  char do_thousands_sep() const override { return ','; }     // separate with commas
+  std::string do_grouping() const override { return "\3"; }  // groups of 3 digits
+};
+
+// patch the locale of std::cout with thousands separator:
+std::locale locThSep{std::cout.getloc(), new ThousandsSep{}};
+\end{cpp}
+
+然后就可以把本地化环境作为第一个参数传给 \inlcpp{std::format()}。不过，还需要格式说明符 \code{L} 才能遵循它:
+
+\begin{cpp}
+// use locale to print numeric values:
+std::cout << std::format("{:10} {:16}\n", 1000000, 123456.9999);
+std::cout << std::format(locThSep, "{:10} {:16}\n", 1000000, 123456.9999);
+std::cout << std::format(locThSep, "{:10L} {:16L}\n", 1000000, 123456.9999);
+\end{cpp}
+
+这段代码的输出如下:
+
+\begin{shell}
+1000000         12345678.9999
+1000000         12345678.9999
+1,000,000       12,345,678.9999
+\end{shell}
+
+同样，也可以遵循操作系统特定的本地化环境。
+
+\mySubsubsection{3.1.4}{用户自定义类型的格式化}
+
+格式化库甚至可用于用户自定义类型。C++标准库自C++20起对 \inlcpp{chrono} 等类型、自C++23起对集合类型(容器、范围、视图)使用这一机制。考虑下面的代码:
+
+\begin{cpp}
+std::cout << std::format("{} and {:>5}\n", std::chrono::system_clock::now(),
+                                                         std::chrono::seconds{13});
+\end{cpp}
+
+输出大致如下:
+
+\begin{shell}
+args: 2025-09-19 08:46:45.3881410 and            13s
+\end{shell}
+
+为额外类型添加格式化的方法是定义一个 formatter，应用程序员也可以这样做。例如，假设有一个用户自定义枚举类型:
+
+\begin{cpp}
+enum class Color { red, green, blue };
+\end{cpp}
+
+要为该类型启用格式化输出，必须为它定义 \inlcpp{std::formatter<>} 的特化。该类型需要一个编译期 \inlcpp{parse()} 成员函数来解析格式串的相关部分，以及一个 \inlcpp{format()} 成员函数来格式化传入的值。可以复用现有 formatter 来实现。例如，可以从字符串 formatter 派生，这样 \inlcpp{parse()} 成员函数就已经定义好。我们只需实现 \inlcpp{format()} 成员函数，把运行期值转换为字符串，再把该字符串交给字符串 formatter:
+
+\begin{cpp}
+template<> struct std::formatter<Color> : std::formatter<std::string>
+{
+  auto format(Color c, auto& ctx) const {
+    std::string value;
+    switch (c) {
+      case Color::red:      value = "red";
+                            break;
+      case Color::green: value = "green";
+                            break;
+      case Color::blue: value = "blue";
+                            break;
+      default:      value = std::format("Color{}", static_cast<int>(c));
+                    break;
+    }
+    return std::formatter<std::string>::format(value, ctx);
+  }
+};
+\end{cpp}
+
+现在就可以进行如下格式化(完整程序见 \inlcpp{format/color.cpp}):
+
+\begin{cpp}
+Color col = Color::red;
+std::cout << std::format("col: {:>10}\n", col);
+col = Color::green;
+std::cout << std::format("col: {:>10}\n", col);
+col = Color{13};
+std::cout << std::format("col: {:>10}\n", col);
+\end{cpp}
+
+输出如下:
+
+\begin{shell}
+col:         red
+col:       green
+col:     Color13
+\end{shell}

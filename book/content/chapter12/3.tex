@@ -1,0 +1,216 @@
+% 原文标题: 12.3 Remarkable View Extensions with C++23
+
+C++23 引入了新的视图、面向视图的新工具,并修复了视图的几个关键问题。下面来看其中最重要的扩展。
+
+\mySubsubsection{12.3.1}{范围与视图更好的 const 支持}
+
+自 C++23 起,范围和视图对“确保其元素不会被(意外)修改”提供了显著更好的支持:
+
+\begin{itemize}
+\item
+范围库现在提供了以下类型特性:
+
+\begin{itemize}
+\item
+\inlcpp{std::ranges::const_iterator_t<rg>}
+\item
+\inlcpp{std::ranges::const_sentinel_t<rg>}
+\item
+\inlcpp{std::ranges::range_const_reference_t<rg>}
+\end{itemize}
+
+\item
+范围库现在提供了以下工具函数:
+
+\begin{itemize}
+\item
+\inlcpp{std::ranges::cbegin(rg)}
+\item
+\inlcpp{std::ranges::cend(rg)}
+\item
+\inlcpp{std::ranges::crbegin(rg)}
+\item
+\inlcpp{std::ranges::crend(rg)}
+\end{itemize}
+
+这些函数能正确处理 const 性(相比之下,\inlcpp{std::cbegin()} 和 \inlcpp{std::cend()} 无法使视图元素成为 const)。
+
+\item
+视图现在具有成员函数 \inlcpp{cbegin()} 和 \inlcpp{cend()},它们返回上述类型的 const 迭代器或 const 哨兵。
+
+\item
+可以使用新的 \inlcpp{as_const} 视图,把管道中的元素变为 const。
+
+\item
+新概念 \inlcpp{std::ranges::constant_range},在传入实参是具有 const 元素的范围时得到满足。
+\end{itemize}
+
+表 12.3 列出了类模板 \inlcpp{std::ranges::view_interface<>} 的更新后 API,该模板作为所有视图的基类。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.30\textwidth}>{\raggedright\arraybackslash}p{0.46\textwidth}>{\raggedright\arraybackslash}p{0.18\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} & \textbf{提供条件} \\
+\midrule
+\endfirsthead
+\endhead
+r.cbegin() & 返回指向第一个元素的迭代器,用于只读访问(新增) & (总是提供) \\
+r.cend() & 返回用于只读访问的哨兵(新增) & (总是提供) \\
+r.empty() & 返回 r 是否为空(begin() == end()) & 至少具备前向迭代器 \\
+if (r) & r 非空时为 true & 至少具备前向迭代器 \\
+r.size() & 返回元素数量 & 能够计算 begin 与 end 之差 \\
+r.front() & 返回第一个元素 & 至少具备前向迭代器 \\
+r.back() & 返回最后一个元素 & 至少具备双向迭代器,且 end() 与 begin() 类型相同 \\
+r[idx] & 返回第 idx 个元素 & 至少具备随机访问迭代器 \\
+r.data() & 返回指向元素内存的裸指针 & 元素位于连续内存中 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 12.3 std::ranges::view\_interface<> 的操作
+\end{center}
+
+\mySubsubsection{12.3.2}{把视图结果存入(临时)容器}
+
+自 C++23 起,标签类型 \inlcpp{std::from_range_t} 以及工具函数 \inlcpp{std::ranges::to<>()} 提供了用视图或管道的元素初始化(临时)容器的新方式。
+
+\mySamllsection{使用 std::from\_range}
+
+考虑下面的示例:
+
+\filename{ranges/fromrange.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <functional>
+#include <ranges>
+
+int main()
+{
+  std::vector coll{47, 11, 0, 8, 15, -11, 7, 42, 99};
+  std::println("coll: {}", coll);
+
+  // store all odd values negated in a new container:
+  auto isOdd = [] (auto val) { return val % 2 != 0; };
+  std::vector<int> vec{std::from_range,
+                       coll | std::views::filter(isOdd)
+                            | std::views::transform(std::negate{})};
+
+  // print the container:
+  std::println("vec:         {}", vec);
+}
+\end{cpp}
+
+所有标准容器(\inlcpp{std::array<>} 除外)都有一个新构造函数,可以从范围的元素初始化自己。该构造函数要求把标签对象 \inlcpp{std::from_range} 作为第一个实参传入:
+
+\begin{cpp}
+std::vector<int> vec{std::from_range,
+                          coll | std::views::filter(isOdd)
+                                | std::views::transform(std::negate{})};
+\end{cpp}
+
+本例中,向量 \inlcpp{vec} 用 \inlcpp{coll} 中所有取反后的奇数元素初始化,因此程序的输出如下:
+
+\begin{shell}
+coll: [47, 11, 0, 8, 15, -11, 7, 42, 99]
+vec: [-47, -11, -15, 11, -7, -99]
+\end{shell}
+
+也可以使用类模板参数推导:
+
+\begin{cpp}
+std::vector vec{std::from_range,
+                  coll | std::views::filter(isOdd)
+                       | std::views::transform(std::negate{})};
+\end{cpp}
+
+\mySamllsection{使用 std::ranges::to<>()}
+
+同样的初始化也可以借助新的范围工具 \inlcpp{std::ranges::to<>()} 完成(完整示例见 \code{ranges/to.cpp}):
+
+\begin{cpp}
+std::vector<int> vec = coll | std::views::filter(isOdd)
+                               | std::views::transform(std::negate{})
+                               | std::ranges::to<std::vector<int>>();
+\end{cpp}
+
+这种初始化甚至可以进一步简化,省略元素类型而直接使用 \inlcpp{auto}:
+
+\begin{cpp}
+auto vec = coll | std::views::filter(isOdd)
+                     | std::views::transform(std::negate{})
+                     | std::ranges::to<std::vector>();
+\end{cpp}
+
+在管道中,始终可以使用 \inlcpp{to<>()} 工具,从临时的值处理切换为完整处理,并把得到的数据临时存储起来供进一步处理。
+
+使用 set 或 multiset 容器,甚至可以在管道内对元素排序:
+
+\begin{cpp}
+auto v = coll
+            | std::views::filter(gt2)                        // significant size
+            | std::ranges::to<std::multiset>()               // sorted
+            | std::views::transform(tolower);                // with lowered first character
+\end{cpp}
+
+更多示例和细节,参见《用 \inlcpp{std::from_range} 初始化容器》和《用 \inlcpp{std::ranges::to<>()} 创建容器》两节。
+
+\mySubsubsection{12.3.3}{类 std::generator<>}
+
+C++23 还引入了 \inlcpp{std::generator<>} 类型,这是一个从协程生成值的视图。借助它,可以用迭代器或基于范围的 \inlcpp{for} 循环遍历协程产生的值。
+
+考虑下面的示例:
+
+\filename{ranges/viewsgen.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <random>
+#include <generator>
+#include <ranges>
+
+// coroutine that generates random values:
+std::generator<int> generateRandom()
+{
+  // init random number generator with random initial state:
+  std::default_random_engine engine{std::random_device{}()};
+
+  // init a distribution of values from 1 to 100:
+  std::uniform_int_distribution<int> intDist{1, 100};
+
+  // yield endless sequence of random values between 1 and 100:
+  while (true) {
+    co_yield intDist(engine);             // SUSPEND the coroutine with the next generated value
+  }
+}
+
+int main()
+{
+  // iterate over the first 20 values generated by the coroutine view generateRandom():
+  for (const auto& val : generateRandom() | std::views::take(20)) {
+    std::cout << val << ' ';
+  }
+  std::cout << '\n';
+}
+\end{cpp}
+
+协程 \inlcpp{generateRandom()} 生成一个由 1 到 100(含两端)的整数随机值构成的无穷序列。\inlcpp{co_yield} 是协程总是带着下一个生成值挂起的位置。在 \inlcpp{main()} 中使用了基于范围的 \inlcpp{for} 循环,其内部按《视图的工作方式》一节所述的方式运作:
+
+\begin{itemize}
+\item
+通过调用 \inlcpp{begin()} 启动协程。
+
+\item
+对当前元素调用 \inlcpp{*},使用一次挂起所产生的值。
+
+\item
+每次挂起后调用 \inlcpp{++},恢复协程。
+\end{itemize}
+
+程序的输出当然是随机的,可能如下所示:
+
+\begin{shell}
+35 61 24 22 23 17 57 61 9 31 10 13 6 34 35 71 37 21 95 77
+\end{shell}
+
+\inlcpp{std::generator<>} 类尤其可以用于把数据的生成与数据的使用分离开来。作为视图,程序员可以享受到视图和管道提供的全部特性。generator 类将在《generator<> 类》一章中详细讨论。

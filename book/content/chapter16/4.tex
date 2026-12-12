@@ -1,0 +1,205 @@
+% 原文标题: 16.4 Fold Algorithms
+
+C++23 新增了几个算法,通过对范围中的所有元素调用一个二元谓词来将它们组合起来。它们是 \inlcpp{std::accumulate()} 算法的一种泛化。其中一部分支持传入初始值,其余则返回一个可选结果:
+
+\begin{itemize}
+\item
+\inlcpp{std::ranges::fold_left()} 从左到右,以初始值为起点组合元素。
+
+\item
+\inlcpp{std::ranges::fold_right()} 从右到左,以初始值为起点组合元素。
+
+\item
+\inlcpp{std::ranges::fold_left_first()} 从左到右组合元素(无初始值)。
+
+\item
+\inlcpp{std::ranges::fold_right_last()} 从右到左组合元素(无初始值)。
+
+\item
+\inlcpp{std::ranges::fold_left_with_iter()} 从左到右以初始值为起点组合元素,并返回最后一个被处理元素之后的位置。
+
+\item
+\inlcpp{std::ranges::fold_left_first_with_iter()} 从左到右组合元素(无初始值),并返回最后一个被处理元素之后的位置。
+\end{itemize}
+
+这些算法定义在头文件 \code{<algorithm>} 中。
+
+先从这些算法最简单的形式看起。考虑下面的示例:
+
+\filename{algo/foldleft.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <functional>
+#include <algorithm>
+
+int main()
+{
+  std::vector coll{100, 2, 3, 4};
+  std::println("coll:    {}", coll);
+
+  // 计算所有元素之和:
+  auto sum = std::ranges::fold_left(coll, 0, std::plus<>{});
+  std::println("sum:     {}", sum);
+
+  // 计算所有元素之积:
+  auto prod = std::ranges::fold_left(coll, 1, std::multiplies<>{});
+  std::println("product: {}", prod);
+}
+\end{cpp}
+
+我们用传入的函数(对象),把传入的初始值与 \inlcpp{coll} 的所有元素组合起来,计算总和与乘积。也就是说,计算 \inlcpp{0+1+2+3+4} 和 \inlcpp{1*1*2*3*4}。
+
+因此,程序输出如下:
+
+\begin{shell}
+coll:    [100, 2, 3, 4]
+sum:     109
+product: 2400
+\end{shell}
+
+用于组合元素的传入函数(对象)总是接收中间结果和下一个元素,再返回下一个中间结果。与 \inlcpp{std::accumulate()} 不同,组合函数没有默认值。
+
+使用 \inlcpp{fold_right()} 时,折叠从右到左进行,同样以传入的初始值为起点。考虑下面的示例:
+
+\filename{algo/foldright.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <algorithm>
+
+int main()
+{
+  // 带跟踪输出的加法:
+  auto plusTraced = [] (auto val1, auto val2) {
+     auto sum = val1 + val2;
+     std::println(" {} + {} => {}", val1, val2, sum);
+     return sum;
+  };
+
+  std::vector coll{1, 2, 3, 4};
+  std::println("coll: {}", coll);
+
+  // 计算 (((0 + E1) + E2) + E3) + ... :
+  auto sum1 = std::ranges::fold_left(coll, 0, plusTraced);
+  std::println("sum left: {}", sum1);
+
+  // 计算 ... + (En-2 + (En-1 + (En + 0))) :
+  auto sum2 = std::ranges::fold_right(coll, 0, plusTraced);
+  std::println("sum right: {}", sum2);
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+coll: [1, 2, 3, 4]
+ 0 + 1 => 1
+ 1 + 2 => 3
+ 3 + 3 => 6
+ 6 + 4 => 10
+sum left: 10
+ 4 + 0 => 4
+ 3 + 4 => 7
+ 2 + 7 => 9
+ 1 + 9 => 10
+sum right: 10
+\end{shell}
+
+这两个算法都有一个不必传入初始值的版本:\inlcpp{fold_left_first()} 和 \inlcpp{fold_right_last()}。这两个算法分别以第一个元素或最后一个元素作为起点开始组合元素。如果传入的范围为空,则不返回任何值。因此,它们的返回值是 \inlcpp{std::optional<>} 值。考虑下面的示例:
+
+\filename{algo/foldopt.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <algorithm>
+
+int main()
+{
+  std::vector coll{100, 2, 3, 4};
+  std::println("coll: {}", coll);
+
+  // 计算 ((E1 - E2) - E3) - ... :
+  auto optDiff1 = std::ranges::fold_left_first(coll, std::minus{});
+  if (optDiff1) {
+     std::println("diffs from left: {}", *optDiff1);
+  }
+
+  // 计算 ... - (En-2 - (En-1 - En)) :
+  auto optDiff2 = std::ranges::fold_right_last(coll, std::minus{});
+  if (optDiff2) {
+     std::println("diffs from right: {}", *optDiff2);
+  }
+
+  // 计算并使用空集合的和:
+  coll.clear();
+  auto optDiff3 = std::ranges::fold_left_first(coll, std::plus{});
+  std::println("diffs of empty collection: {}", optDiff3.value_or(0));
+}
+\end{cpp}
+
+首先,我们从左到右(100-2-3-4)和从右到左(100-(2-(3-4)))计算 \inlcpp{coll} 中各值之差。随后,对一个空集合进行操作。在所有情况下,我们得到的都是一个 \inlcpp{std::optional<>},因此必须检查返回值是否有值,或提供一个回退值。
+
+程序输出如下:
+
+\begin{shell}
+coll: [100, 2, 3, 4]
+diffs from left: 91
+diffs from right: 97
+diffs of empty collection: 0
+\end{shell}
+
+从左折叠的算法还有一个版本,会返回指向最后一个被处理元素之后位置的迭代器,以便后续处理。考虑下面的示例:
+
+\filename{algo/folditer.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <algorithm>
+
+int main()
+{
+  std::vector coll{1, 2, 3, 4};
+  std::println("coll: {}", coll);
+
+  // 计算 (((100 + E1) + E2) + E3) + ... :
+  auto [pos1, res1] = std::ranges::fold_left_with_iter(coll, 100, std::plus{});
+  std::println("sum from left with init: {} (at end(): {})",
+                   res1, pos1 == coll.end());
+
+  // 计算 ((E1 + E2) + E3) + ... :
+  auto [pos2, optRes2] = std::ranges::fold_left_first_with_iter(coll,
+                                                                std::plus{});
+  if (optRes2) {
+     std::println("sum from left (no init): {} (at end(): {})",
+                      *optRes2, pos2 == coll.end());
+  }
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+coll: [1, 2, 3, 4]
+sum from left with init: 110 (at end(): true)
+sum from left (no init): 10 (at end(): true)
+\end{shell}
+
+除了把范围作为整体传入,也可以传入迭代器和哨兵。例如:
+
+\begin{cpp}
+auto [pos1, res1] = std::ranges::fold_left_with_iter(coll.begin(), coll.end(),
+                                                                      100, std::plus{});
+ ...
+auto [pos2, optRes2]
+  = std::ranges::fold_left_first_with_iter(coll.begin(), coll.end(),
+                                                        std::plus{});
+\end{cpp}
+
+当把临时范围(右值)作为整体传入 \inlcpp{fold_left_first_with_iter()} 时,算法返回 \inlcpp{std::ranges::dangling} 类型的对象。对该返回值的任何使用都无法编译。为此,把范围作为整体传入的算法,其返回类型是一个结构,内含一个 \inlcpp{std::ranges::borrowed_iterator_t<>} 和结果值的类型。
+
+这些算法不处理投影。

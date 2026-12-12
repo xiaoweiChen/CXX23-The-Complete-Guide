@@ -1,0 +1,96 @@
+% 原文标题: 16.3 find_last() Algorithms
+
+C++23 新增了用于在范围中查找最后一个具有特定值、或匹配(或不匹配)传入谓词的元素的算法:
+
+\begin{itemize}
+\item
+\inlcpp{std::ranges::find_last()} 查找某个值的最后位置。
+
+\item
+\inlcpp{std::ranges::find_last_if()} 查找最后一个满足传入谓词的元素。
+
+\item
+\inlcpp{std::ranges::find_last_if_not()} 查找最后一个不满足传入谓词的元素。
+\end{itemize}
+
+这些算法定义在头文件 \code{<algorithm>} 中。注意,它们并不直接提供在命名空间 \inlcpp{std} 中。
+
+考虑下面的示例:
+
+\filename{algo/findlast.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <algorithm>
+
+int main()
+{
+  std::array coll{8, 42, 7, 42, 15, 7};
+
+  // 查找值为 42 的最后一个元素,返回从该处到结尾的子范围:
+  auto sub1 = std::ranges::find_last(coll, 42);
+  std::println("{} sub with last 42: {}", coll, sub1);
+
+  // 查找最后一个 3 的倍数,返回从该处到结尾的子范围:
+  auto times3 = [] (int val) { return val % 3 == 0; };
+  auto sub2 = std::ranges::find_last_if(coll, times3);
+  std::println("{} sub with last multiple of 3: {}", coll, sub2);
+
+  // 查找最后一个偶数(非奇数),返回从该处到结尾的子范围:
+  auto odd = [] (int val) { return val % 2 == 1; };
+  auto sub3 = std::ranges::find_last_if_not(coll, odd);
+  std::println("{} sub with last even: {}", coll, sub3);
+}
+\end{cpp}
+
+注意,这些算法返回一个子范围。该子范围从我们要查找的元素(如果存在)开始,一直到范围结尾。如果未找到元素,该子范围为空。
+
+因此,程序输出如下:
+
+\begin{shell}
+[8, 42, 7, 42, 15, 7] sub with last 42: [42, 15, 7]
+[8, 42, 7, 42, 15, 7] sub with last multiple of 3: [15, 7]
+[8, 42, 7, 42, 15, 7] sub with last even: [42, 15, 7]
+\end{shell}
+
+若要真正找到与搜索匹配的最后一个元素,只需对返回值调用 \inlcpp{begin()}。不过,不要忘记检查是否找到了元素:
+
+\begin{cpp}
+auto pos = std::ranges::find_last_if(coll, even).begin();
+if (pos != coll.end()) {
+  std::println("{} last even: {}", coll, *pos);
+}
+\end{cpp}
+
+除了把范围作为整体传入,也可以传入迭代器和哨兵。例如:
+
+\begin{cpp}
+auto sub1 = std::ranges::find_last(coll.begin(), coll.end(), 42);
+ ...
+auto sub2 = std::ranges::find_last_if(coll.begin(), coll.end(), times3);
+ ...
+auto sub3 = std::ranges::find_last_if_not(coll.begin(), coll.end(), odd);
+\end{cpp}
+
+适用通常的选项和约束:
+
+\begin{itemize}
+\item
+作为末尾的额外参数,可以传入一个投影,定义在检查元素值之前如何对其进行变换。
+
+\item
+当把临时范围(右值)作为整体传入时,算法返回 \inlcpp{std::ranges::dangling} 类型的对象。对该返回值的任何使用都无法编译。为此,把范围作为整体传入的算法,其返回类型是 \inlcpp{std::ranges::borrowed_subrange_t<>}。这种行为把“使用指向已不存在范围的迭代器”这类可能的运行时错误,转化为编译期错误。
+\end{itemize}
+
+考虑下面的示例(传入用 \inlcpp{auto()} 创建的 \inlcpp{coll} 临时副本):
+
+\begin{cpp}
+auto subD = std::ranges::find_last_if(auto(coll), even);
+static_assert(std::same_as<decltype(subD), std::ranges::dangling>);
+
+// 当我们尝试使用来自临时范围的返回值时,出现编译期错误:
+auto posD = std::ranges::find_last_if(auto(coll), even).begin();                    // ERROR
+\end{cpp}
+
+由于向 \inlcpp{find_last_if()} 传入的是临时 vector,返回类型是 \inlcpp{std::ranges::dangling},因此调用 \inlcpp{begin()} 不再能够编译。这是好事,因为第一个偶数元素的位置引用的是一个在语句结束时就会被销毁的 vector 中的元素。

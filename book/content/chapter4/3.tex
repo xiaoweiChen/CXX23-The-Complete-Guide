@@ -1,0 +1,690 @@
+% 原文标题: 4.3 Formatted Output of Containers and Ranges
+
+C++23 为各种集合类型引入了默认格式化:容器、范围、视图,以及其他可以遍历元素的类型。可以在 \inlcpp{std::format()} 和 \inlcpp{std::println()} 中使用。
+
+\mySubsubsection{4.3.1}{容器和范围格式化输出的基本示例}
+
+下面是对 vector 做格式化输出的示例:
+
+\filename{format/formatranges.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <format>
+#include <print>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::vector<int> coll{0, 8, 15, 47, 11, -1, 42};
+
+  // print whole collection:
+  std::cout << std::format("coll: {}\n", coll);           // output range with format()
+  std::print("coll: {}\n", coll);                         // output range with print()
+  std::println("coll: {}", coll);                         // output range with println()
+
+  // print view with every second element:
+  std::println("every 2nd: {}", coll | std::views::stride(2));             // output view
+}
+\end{cpp}
+
+程序的输出如下:
+
+\begin{shell}
+coll: [0, 8, 15, 47, 11, -1, 42]
+coll: [0, 8, 15, 47, 11, -1, 42]
+coll: [0, 8, 15, 47, 11, -1, 42]
+every 2nd: [0, 15, 11, 42]
+\end{shell}
+
+同样,只要能够从 \inlcpp{begin()} 到 \inlcpp{end()} 遍历可格式化的元素,我们就可以打印任意种类的集合。这包括各种容器、视图、原始数组、span(但不包括 mdspan),以及生成器协程接口。唯一的要求是集合元素的类型被格式化库支持。
+
+例如:
+
+\filename{format/formatranges2.cpp}
+
+\begin{cpp}
+#include <print>
+#include <flat_set>
+#include <ranges>
+#include <span>
+#include "fibo3.hpp" // coroutine for the first n Fibonacci numbers
+
+int main()
+{
+  std::flat_set<std::string> names{"tic", "tac", "toe"};
+  std::println("flat set: {}", names);                                      // set
+  std::println("tuples:   {}", names | std::views::enumerate);              // view of tuples
+
+  int arr[] = {0, 8, 15, 47, 11, -1, 42};
+  std::println("array:    {}", arr);                                         // raw array
+
+  std::span sp{arr};
+  std::println("last 3:       {}", sp.last(3));                              // span
+
+  std::generator<long> fibo = fibonacci(12);                                 // coroutine interface
+  std::println("fibo:     {}", fibo);
+}
+\end{cpp}
+
+程序的输出如下:
+
+\begin{shell}
+flat set: {"tac", "tic", "toe"}
+tuples:   [(0, "tac"), (1, "tic"), (2, "toe")]
+array:    [0, 8, 15, 47, 11, -1, 42]
+last 3:   [11, -1, 42]
+fibo:     [1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144]
+\end{shell}
+
+生成 Fibonacci 数的协程接口头文件,在介绍带参数使用 \inlcpp{std::generator<>} 协程接口的一节中给出。
+
+注意,有些容器(如这里的 flat set)使用花括号而非方括号作为定界符,默认输出格式不同。
+
+\mySubsubsection{4.3.2}{嵌套集合的格式化输出}
+
+可以对(不同类型的)嵌套集合做格式化。整个集合的格式化会对每个元素各自使用对应的容器格式化方式。例如:
+
+\filename{format/formatnested.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <list>
+#include <ranges>
+
+int main()
+{
+  // print nested collections:
+  std::vector<std::list<int>> coll2d{{1, 1, 1},
+                                     {47, 11},
+                                     {0, 8, 15}};
+  std::println("coll2d: {}", coll2d);
+
+  // print sub-views of three elements:
+  std::vector<double> coll{0, 8, 15, 47, 11, -1, 42};
+  std::println("chunked: {}", coll | std::views::chunk(3));
+}
+\end{cpp}
+
+我们打印一个由 int 列表组成的 vector,以及用 chunk 视图把浮点 vector 分组为每三个元素一个子视图。
+
+程序的输出如下:
+
+\begin{shell}
+coll2d: [[1, 1, 1], [47, 11], [0, 8, 15]]
+chunked: [[0, 8, 15], [47, 11, -1], [42]]
+\end{shell}
+
+\mySubsubsection{4.3.3}{范围元素的格式说明符}
+
+可以为范围中的元素使用格式说明符。元素的格式说明符必须写在额外的冒号之后:
+
+\filename{format/formatelems.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <list>
+#include <chrono>
+using namespace std::literals;
+
+int main()
+{
+  // print floating point elements:
+  std::vector<double> coll{0, 8.8, 15, 47.11, -1, 42};
+  std::println("coll:   {}", coll);                                     // default
+  std::println(" .2:    {::.2f}\n", coll);                              // 2 digits after dot
+
+  // print nested collections without and with hexadecimal values:
+  std::vector<std::list<int>> coll2d{{1, 1, 1}, {47, 11}, {0, 8, 15}};
+  std::println("coll2d: {}", coll2d);
+  std::println("   hex: {:::02X}\n", coll2d);
+
+  // print collection with timepoints:
+  auto now = std::chrono::system_clock::now();
+  std::vector dates{now, now + 8h};
+  std::println("dates: {::%F %X}", dates);
+  std::println("times: {::%R}", dates);
+}
+\end{cpp}
+
+我们按如下方式指定元素的格式化:
+
+\begin{itemize}
+\item
+用说明符 \code{::.2f} 强制 \inlcpp{coll} 中浮点元素使用定点记法。
+
+\item
+用说明符 \code{:::02X} 强制嵌套集合 \inlcpp{coll2d} 内部的值使用十六进制记法。
+
+\item
+用说明符 \code{::\%F \%X} 和 \code{::\%R} 指定 vector \inlcpp{dates} 中元素的时间点格式。
+\end{itemize}
+
+程序的输出大致如下:
+
+\begin{shell}
+coll:     [0, 8.8, 15, 47.11, -1, 42]
+  .2:     [0.00, 8.80, 15.00, 47.11, -1.00, 42.00]
+
+coll2d: [[1, 1, 1], [47, 11], [0, 8, 15]]
+   hex: [[01, 01, 01], [2F, 0B], [00, 08, 0F]]
+
+dates:    [2026-06-12 08:58:51, 2026-06-12 16:58:51]
+times:    [08:58, 16:58]
+\end{shell}
+
+\mySamllsection{字符串/字符元素的格式化}
+
+注意,字符串和字符元素默认会被加引号。这意味着它们会被双引号或单引号括起来,反斜杠字符会打印为两个反斜杠字符(\code{"\textbackslash\textbackslash"})。
+
+例如:
+
+\begin{cpp}
+std::vector v1{'x', '\\'};
+std::println("v1: {}", v1);
+
+std::vector v2{"bold", "\\b"};
+std::println("v2: {}", v2);
+\end{cpp}
+
+打印如下:
+
+\begin{shell}
+v1: [’x’, ’\\’]
+v2: ["bold", "\\b"]
+\end{shell}
+
+与 tuple 和 pair 不同,可以通过为元素显式指定"无特殊格式化"来关闭字符串/字符的引号:
+
+\begin{cpp}
+std::vector v2{"bold", "\\b"};
+std::println("v2: {}", v2);                // format with quoting
+std::println("v2: {::}", v2);              // format without quoting
+std::println("v2: {::.2?}", v2);           // format with quoting first chars
+\end{cpp}
+
+打印如下:
+
+\begin{shell}
+v2: ["bold", "\\b"]
+v2: [bold, \b]
+v2: ["b, "\]
+\end{shell}
+
+完整示例见 \inlcpp{format/formatcharelems.cpp}。
+
+为字符范围提供了两个特殊格式化说明符:
+
+\begin{itemize}
+\item
+\code{:s} 把所有字符打印为一个字符串。
+
+\item
+\code{:?s} 把所有字符以调试模式打印为一个字符串(加引号,并转义特殊字符)。
+\end{itemize}
+
+例如:
+
+\begin{cpp}
+std::vector<char> rgc{'a', 'b', 'c', '\\'};
+
+std::println("{}", rgc);            // [’a’, ’b’, ’c’, ’\\’]
+std::println("{:s}", rgc);          // abc\
+std::println("{:?s}", rgc);         // "abc\\"
+\end{cpp}
+
+\mySamllsection{用户自定义类型元素的格式化}
+
+只要用户自定义类型支持相应的 \inlcpp{std::formatter<>} 格式化,范围格式化器就支持这些类型。例如:
+
+\filename{format/printuserdef.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <format>
+
+struct MyInt
+{
+  int value;
+  MyInt(int i) : value{i} {}
+};
+
+template<>
+struct std::formatter<MyInt> : std::formatter<int>
+{
+  auto format(const MyInt& obj, auto& ctx) const {
+    return std::formatter<int>::format(obj.value, ctx);           // format value
+  }
+};
+
+int main()
+{
+  MyInt mi = 42;
+  std::println("MyInt:     {}", mi);                         // prints: 42
+  std::println("MyInt vec: {}", std::vector{mi});            // prints: [42]
+}
+\end{cpp}
+
+程序的输出如下:
+
+\begin{shell}
+MyInt:     42
+MyInt vec: [42]
+\end{shell}
+
+注意,范围格式化器要求 \inlcpp{format()} 成员函数能够处理通用的上下文类型。因此参数 \inlcpp{ctx} 必须是通用的。把 \inlcpp{ctx} 声明为 \inlcpp{std::format_context} 对 \inlcpp{std::format()} 没问题,但范围格式化器在这里不能使用该类型;可能需要为此类 formatter 的范围支持更新定义。
+
+\mySubsubsection{4.3.4}{范围和集合的标准输出格式}
+
+范围和其他集合的标准格式化器使用不同的默认格式:
+
+\begin{itemize}
+\item
+顺序容器通常使用:\code{[elem1, elem2, elem3]}
+
+\item
+set、multiset 及其无序对应物使用:\code{\{elem1, elem2, elem3\}}
+
+\item
+map、multimap 及其无序对应物使用:\code{\{key1: val1, key2: val2, key3: val3\}}
+
+\item
+视图使用:\code{[elem1, elem2, elem3]}
+\end{itemize}
+
+下面的程序演示了不同的默认格式化:
+
+\filename{format/printranges.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <list>
+#include <set>
+#include <flat_set>
+#include <map>
+#include <unordered_map>
+#include <ranges>
+
+int main()
+{
+  // sequential containers:
+  std::println("vector:        {}", std::vector<std::string>{"tic", "tac", "toe"});
+  std::println("list:          {}", std::list<std::string>{"tic", "tac", "toe"});
+  std::string arr[] = {"tic", "tac", "toe"};
+  std::println("raw array:     {}", arr);
+  std::println("string:        {}\n", std::string{"abc"});
+
+  // associative containers:
+  std::set<std::string> set{"tic", "tac", "toe"};
+  std::println("set:           {}", set);
+  std::println("flat set:      {}\n", std::flat_set<std::string>{"tac", "tic", "toe"});
+
+  // key/value containers:
+  std::map<int,char> map{{1, 'a'}, {2, 'b'}, {3, 'c'}};
+  std::unordered_map<int,char> umap{{1, 'a'}, {2, 'b'}, {3, 'c'}};
+  std::println("map:           {}", map);
+  std::println("unordered map: {}\n", umap);
+
+  // views switch to layout of vectors (of pairs):
+  std::println("view on set:               {}", set | std::views::all);
+  std::println("view on map:               {}", map | std::views::all);
+}
+\end{cpp}
+
+程序的输出如下(无序元素的顺序未定义):
+
+\begin{shell}
+vector:              ["tic", "tac", "toe"]
+list:                ["tic", "tac", "toe"]
+raw array:           ["tic", "tac", "toe"]
+string:              abc
+
+set:           {"tac", "tic", "toe"}
+unordered set: {"toe", "tac", "tic"}
+
+map:           {1: ’a’, 2: ’b’, 3: ’c’}
+unordered map: {3: ’c’, 2: ’b’, 1: ’a’}
+
+view on set:         ["tac", "tic", "toe"]
+view on map:         [(1, ’a’), (2, ’b’), (3, ’c’)]
+\end{shell}
+
+对于纯值容器,可以使用表 4.1 列出的特定范围说明符强制其他布局。示例输出基于字符 \code{’A’}、\code{’Z’} 和 \code{\textbackslash} 组成的 vector/list 与 set(或 flat set)。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.30\textwidth}>{\raggedright\arraybackslash}p{0.46\textwidth}>{\raggedright\arraybackslash}p{0.18\textwidth}}
+\toprule
+\textbf{说明符} & \textbf{策略} & \textbf{可能的输出} \\
+\midrule
+\endfirsthead
+\endhead
+\code{\{\}} & 默认 & [’A’, ’Z’, ’\textbackslash’] 或 \{’A’, ’Z’, ’\textbackslash’\} \\
+\code{\{:\}} & 默认 & [’A’, ’Z’, ’\textbackslash’] 或 \{’A’, ’Z’, ’\textbackslash’\} \\
+\code{\{::\}} & 元素不加引号 & [A, Z, \textbackslash] 或 \{A, Z, \textbackslash\} \\
+\code{\{::?\}} & 元素调试输出 & [’A’, ’Z’, ’\textbackslash’] 或 \{’A’, ’Z’, ’\textbackslash’\} \\
+\code{\{:n\}} & 无定界符 & ’A’, ’Z’, ’\textbackslash’ \\
+\code{\{:n:\}} & 无定界符,元素不加引号 & A, Z, \textbackslash \\
+\code{[\{:n\}]} & 强制方括号 & [’A’, ’Z’, ’\textbackslash’] \\
+\code{\{\{\{:n\}\}\}} & 强制花括号 & \{’A’, ’Z’, ’\textbackslash’\} \\
+\code{\{\{\{:n:\}\}\}} & 强制花括号,不加引号 & \{A, Z, \textbackslash\} \\
+\code{\{:s\}} & 作为字符串(仅字符) & AZ\textbackslash \\
+\code{\{:?s\}} & 作为调试字符串(仅字符) & "AZ\textbackslash\textbackslash" \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表4.1 值范围的格式说明符
+\end{center}
+
+表 4.2 列出了元素为 pair 或二元 tuple 时可以强制使用的其他布局。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.30\textwidth}>{\raggedright\arraybackslash}p{0.46\textwidth}>{\raggedright\arraybackslash}p{0.18\textwidth}}
+\toprule
+\textbf{说明符} & \textbf{策略} & \textbf{可能的输出} \\
+\midrule
+\endfirsthead
+\endhead
+\code{\{\}} & 默认 & \{(x, a), (y, b)\} 或 [(x, a), (y, b)] \\
+\code{\{:\}} & 默认 & \{(x, a), (y, b)\} 或 [(x, a), (y, b)] \\
+\code{\{::n\}} & 元素逗号分隔 & \{x, a, y, b\} 或 [x, a, y, b] \\
+\code{\{::m\}} & 键值风格元素 & \{x: a, y: b\} 或 [x: a, y: b] \\
+\code{\{:m\}} & 键值风格容器 & \{x: a, y: b\} \\
+\code{\{:n\}} & 无定界符 & (x, a), (y, b) \\
+\code{\{:n:n\}} & 无定界符,元素逗号分隔 & x, a, y, b \\
+\code{\{:n:m\}} & 无定界符,键值风格元素 & x: a, y: b \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表4.2 pair 范围的格式说明符
+\end{center}
+
+注意,本表不适用于 map 风格容器。它们总是强制使用 \code{:m} 的"key: value"布局。若要把上述所有表格格式应用到 map 风格容器,必须把范围管道接入一个 all 视图:
+
+\begin{cpp}
+std::map<char, std::string> mp{{'1', "a"}, {'2', "b"}, {'3', "c"}};
+
+std::println("{}", mp);                                    // {’1’: "a", ’2’: "b", ’3’: "c"}
+std::println("{:n}", mp);                                  // ’1’: "a", ’2’: "b", ’3’: "c"
+std::println("{:n:n}", mp);                                // ’1’: "a", ’2’: "b", ’3’: "c"
+
+std::println("{}", mp | std::views::all);                  // [(’1’, "a"), (’2’, "b"), (’3’, "c")]
+std::println("{:n}", mp | std::views::all);                // (’1’, "a"), (’2’, "b"), (’3’, "c")
+std::println("{:n:n}", mp | std::views::all);              // ’1’, "a", ’2’, "b", ’3’, "c"
+\end{cpp}
+
+下面的程序演示了这些说明符对值元素集合的作用:
+
+\filename{format/printranges1.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <set>
+#include <ranges>
+
+void printValueRange(auto&& rg)
+{
+  std::println(" default:   {}", rg);
+  std::println(" {{::}} :     {::}", rg);
+  std::println(" {{:n}} :     {:n}", rg);
+  std::println(" {{:n:}} :    {:n:}", rg);
+}
+
+int main()
+{
+  // ranges of values:
+  std::println("vector<string>:");
+  printValueRange(std::vector<std::string>{"tic", "tac", "toe"});
+
+  std::println("\nset<string>:");
+  printValueRange(std::set<std::string>{"tic", "tac", "toe"});
+
+  std::println("\nRaw array of strings:");
+  std::string arr[] = {"tic", "tac", "toe"};
+  printValueRange(arr);
+
+  std::println("\nView on set<string>:");
+  printValueRange(std::set<std::string>{"tic", "tac", "toe"} | std::views::all);
+
+  // ranges of chars:
+  std::println("\nvector<char>:");
+  std::println(" default:   {}", std::vector<char>{'a', '\\', 'b'});
+  std::println(" {{::?}} :    {::?}", std::vector<char>{'a', '\\', 'b'});
+  std::println(" {{::}} :     {::}", std::vector<char>{'a', '\\', 'b'});
+  std::println(" {{:s}} :     {:s}", std::vector<char>{'a', '\\', 'b'});
+  std::println(" {{:?s}} :    {:?s}", std::vector<char>{'a', '\\', 'b'});
+}
+\end{cpp}
+
+程序的输出如下:
+
+\begin{shell}
+vector<string>:
+ default:   ["tic", "tac", "toe"]
+ {::} :     [tic, tac, toe]
+ {:n} :     "tic", "tac", "toe"
+ {:n:} :    tic, tac, toe
+
+set<string>:
+ default:   {"tac", "tic", "toe"}
+ {::} :     {tac, tic, toe}
+ {:n} :     "tac", "tic", "toe"
+ {:n:} :    tac, tic, toe
+
+Raw array of strings:
+ default:   ["tic", "tac", "toe"]
+ {::} :     [tic, tac, toe]
+ {:n} :     "tic", "tac", "toe"
+ {:n:} :    tic, tac, toe
+
+View on set<string>:
+ default:   ["tac", "tic", "toe"]
+ {::} :     [tac, tic, toe]
+ {:n} :     "tac", "tic", "toe"
+ {:n:} :    tac, tic, toe
+
+vector<char>:
+ default:   [’a’, ’\\’, ’b’]
+ {::?} :    [’a’, ’\\’, ’b’]
+ {::} :     [a, \, b]
+ {:s} :     a\b
+ {:?s} :    "a\\b"
+\end{shell}
+
+下面的程序演示了这些说明符对 pair 元素集合的作用:
+
+\filename{format/printranges2.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <map>
+#include <utility>   // for std::pair
+#include <ranges>
+
+void printPairRange(auto&& rg)
+{
+  std::println(" default:   {}", rg);
+  std::println(" {{:m}} :     {:m}", rg);
+  std::println(" {{::m}} :      {::m}", rg);
+  std::println(" {{::n}} :      {::n}", rg);
+  std::println(" {{:n}} :       {:n}", rg);
+  std::println(" {{:n:m}} :     {:n:m}", rg);
+  std::println(" {{:n:n}} :     {:n:n}", rg);
+}
+
+int main()
+{
+  // ranges of pairs:
+  std::println("map<int, char>:");
+  std::map<int, char> map{{1, 'a'}, {2, 'b'}, {3, 'c'}};
+  printPairRange(map);
+
+  std::println("\nView on map:<int, char>");
+  printPairRange(map | std::views::all);
+
+  std::println("\nvector<pair<int, char>>:");
+  std::vector<std::pair<int, char>> vecp{{1, 'a'}, {2, 'b'}, {3, 'c'}};
+  printPairRange(vecp);
+}
+\end{cpp}
+
+程序的输出如下:
+
+\begin{shell}
+map<int, char>:
+ default:   {1: ’a’, 2: ’b’, 3: ’c’}
+ {:m} :     {1: ’a’, 2: ’b’, 3: ’c’}
+ {::m} :    {1: ’a’, 2: ’b’, 3: ’c’}
+ {::n} :    {1: ’a’, 2: ’b’, 3: ’c’}
+ {:n} :     1: ’a’, 2: ’b’, 3: ’c’
+ {:n:m} :   1: ’a’, 2: ’b’, 3: ’c’
+ {:n:n} :   1: ’a’, 2: ’b’, 3: ’c’
+
+View on map:<int, char>
+ default:   [(1, ’a’), (2, ’b’), (3, ’c’)]
+ {:m} :     {1: ’a’, 2: ’b’, 3: ’c’}
+ {::m} :    [1: ’a’, 2: ’b’, 3: ’c’]
+ {::n} :    [1, ’a’, 2, ’b’, 3, ’c’]
+ {:n} :     (1, ’a’), (2, ’b’), (3, ’c’)
+ {:n:m} :   1: ’a’, 2: ’b’, 3: ’c’
+ {:n:n} :   1, ’a’, 2, ’b’, 3, ’c’
+
+vector<pair<int, char>>:
+ default:   [(1, ’a’), (2, ’b’), (3, ’c’)]
+ {:m} :     {1: ’a’, 2: ’b’, 3: ’c’}
+ {::m} :    [1: ’a’, 2: ’b’, 3: ’c’]
+ {::n} :    [1, ’a’, 2, ’b’, 3, ’c’]
+ {:n} :     (1, ’a’), (2, ’b’), (3, ’c’)
+ {:n:m} :   1: ’a’, 2: ’b’, 3: ’c’
+ {:n:n} :   1, ’a’, 2, ’b’, 3, ’c’
+\end{shell}
+
+注意,有些默认格式没有对应的显式说明符。因此,对于这些格式,必须像上面那样显式指定方括号和花括号,或者实现自己的格式化。
+
+\mySubsubsection{4.3.5}{以换行作为分隔符及其他特殊格式}
+
+为容器和范围新增的格式化器有若干限制。最大的限制之一是:元素之间的分隔符只能是 \code{", "}。要使用其他分隔符,可以采用以下方式之一:
+
+\begin{itemize}
+\item
+自己遍历元素,编写一个辅助函数。
+
+\item
+借助用户自定义范围格式化器,实现一个辅助视图。
+\end{itemize}
+
+后者在下一小节中介绍。
+
+\mySamllsection{用户自定义范围格式化器}
+
+范围格式化库提供了一个接口,让定义用户自定义范围格式化器变得相当简单。诀窍是定义一个视图,并从 \inlcpp{std::range_formatter<>} 派生,自己指定分隔符和/或定界符。
+
+考虑下面的头文件:
+
+\filename{format/sepnewlineview.hpp}
+
+\begin{cpp}
+#include <ranges>
+#include <format>
+
+// new view type for all elements:
+template<std::ranges::range InnerRgT>
+struct SepNewlineView : std::ranges::view_interface<SepNewlineView<InnerRgT>>
+{
+  private:
+    InnerRgT innerRange;
+  public:
+    template<std::ranges::range RgT>
+    SepNewlineView(RgT&& rg)
+     : innerRange(std::forward<RgT>(rg)) {
+    }
+    auto begin() { return innerRange.begin(); }
+    auto end() { return innerRange.end(); }
+};
+
+// deduction guide to deal with lvalues and rvalues:
+template<std::ranges::range RgT>
+SepNewlineView(RgT&& rg) -> SepNewlineView<std::ranges::views::all_t<RgT>>;
+
+// add special formatter for this view:
+template<typename RgT>
+struct std::formatter<SepNewlineView<RgT>>
+  : std::range_formatter<std::ranges::range_value_t<RgT>>
+{
+  constexpr formatter() {
+    this->set_brackets("[", "]");
+    this->set_separator("\n ");
+  }
+};
+\end{cpp}
+
+首先,我们实现一个非常精简的新视图,只提供构造函数以及基本成员函数 \inlcpp{begin()} 和 \inlcpp{end()}。其余功能由所有视图的基类 \inlcpp{std::ranges::view_interface<>} 提供,我们把自己的视图类型传给它。
+
+然后,需要一个推导指引,以便同时处理左值和右值(没有它将不支持右值)。
+
+最后,通过从 \inlcpp{std::range_formatter<>} 派生,为该范围类型定义一个格式化器。我们从基类定义要使用的定界符和分隔符。注意,这里必须使用 \code{this->},因为调用的是来自通用依赖基类的函数。
+
+可以按如下方式使用这些定义:
+
+\begin{cpp}
+std::vector<int> data{0, 8, 15, 11};
+
+std::println("{}", data);
+std::println("{}", SepNewlineView(data));
+\end{cpp}
+
+这段代码的输出如下:
+
+\begin{shell}
+[0, 8, 15, 11]
+[0
+ 8
+ 15
+ 11]
+\end{shell}
+
+要让该视图可在管道中使用,还必须定义一个从 \inlcpp{std::ranges::range_adaptor_closure<>} 派生的函数对象:
+
+\begin{cpp}
+// make the view usable in a pipeline:
+struct SepNewlineFO : std::ranges::range_adaptor_closure<SepNewlineFO>
+{
+  template<std::ranges::range RgT>
+  constexpr auto operator()(RgT&& rg) const {
+    return SepNewlineView(std::forward<RgT>(rg));
+  }
+};
+constexpr SepNewlineFO sepNewline{};
+\end{cpp}
+
+加入这一定义后,就可以这样调用:
+
+\begin{cpp}
+std::vector<int> data{0, 8, 15, 11};
+
+std::println("{}", data | sepNewline);
+std::println("{}", std::set<std::string>{"tic", "tac", "toe"} | sepNewline);
+\end{cpp}
+
+程序的输出如下:
+
+\begin{shell}
+[0
+ 8
+ 15
+ 11]
+["tic"
+ "tac"
+ "toe"]
+\end{shell}
+
+完整示例见 \inlcpp{format/sepnewline.hpp} 和 \inlcpp{format/sepnewline.cpp}。

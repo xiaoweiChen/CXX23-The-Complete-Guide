@@ -1,0 +1,859 @@
+% 原文标题: 14.5 Views That Deal with Subsequences
+
+本节讨论 C++23 引入的、处理多元素子序列的所有视图。
+
+\mySubsubsection{14.5.1}{slide 视图}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{属性} & \textbf{说明} \\
+\midrule
+\endfirsthead
+\endhead
+适配器 & \code{std::views::slide()} \\
+类型 & \code{std::ranges::slide\_view<>} \\
+内容 & num 个连续元素的所有子序列的子视图 \\
+元素类型 & 被引用元素的 num 元素 \code{std::tuple<>} \\
+要求 & 至少为前向范围 \\
+类别 & 与传入范围相同,至多为随机访问 \\
+是否具有大小 & 作用于具有大小的范围时 \\
+是否为公共范围 & 作用于公共范围时 \\
+是否为借用范围 & 作用于借用范围时 \\
+缓存 & 底层范围既非随机访问又不具有大小时 \\
+可否 const 迭代 & 无随机访问或不具有大小时 \\
+const 传播 & 从不 \\
+\bottomrule
+\end{longtable}
+
+slide 视图引用传入范围中 n 个元素的所有子序列(例如第一、二、三个元素,第二、三、四个元素,依此类推)。这些元素是含 num 个元素、引用底层范围元素的视图。
+
+考虑下面的示例:
+
+\filename{ranges/slideview.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::vector<std::string> coll{"tic", "tac", "toe", "42", "end"};
+  std::println("{}\n", coll);
+
+  for (auto subRg : std::views::slide(coll, 3)) {
+    std::println("{:n:}", subRg);
+  }
+  std::println("");
+
+  for (auto subRg : coll | std::views::slide(4)) {
+    std::println("{:n:}", subRg);
+  }
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+["tic", "tac", "toe", "42", "end"]
+
+tic, tac, toe
+tac, toe, 42
+toe, 42, end
+
+tic, tac, toe, 42
+tac, toe, 42, end
+\end{shell}
+
+可以用一个范围和一个正整数运行期值来初始化视图,指定每个连续元素子序列应含多少元素。借助管道运算符,可以把视图放在管道中间。
+
+如果传入范围元素不足,所得视图为空。只要底层范围元素可变,元素就可以被修改。
+
+注意,slide 视图与 adjacent 视图使用相同算法,只是 API 略有不同:
+
+\begin{itemize}
+\item
+slide 视图取运行期大小(必须大于 0),产生视图的视图。
+
+\item
+adjacent 视图取编译期大小(甚至可以为 0),产生元组的视图。
+\end{itemize}
+
+\mySamllsection{警惕 slide 视图元素的生命周期}
+
+如果之后还需要元素,不要在未对元素做深拷贝的情况下把 slide 视图用于临时容器。例如下面的代码:
+
+\filename{ranges/slidefatal.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <ranges>
+
+std::vector<std::string> getColl()
+{
+  return {"someprettylongstring", "tic", "tac", "toe"};
+}
+
+int main()
+{
+  std::println("{}\n", getColl());
+
+  auto vec = getColl() | std::views::slide(2)
+                       | std::ranges::to<std::vector>();           // FATAL ERROR
+  std::println("{}\n", vec);
+}
+\end{cpp}
+
+根据平台不同,输出可能如下:
+
+\begin{shell}
+[[""], [""]]
+\end{shell}
+
+或如下:
+
+\begin{shell}
+[["˜O\x{fb}\u{5}\u{0}\u{0}\u{0}\x{8c} ... "], ["toe"]]
+\end{shell}
+
+甚至程序可能异常终止。
+
+原因是:视图创建了若干具有引用语义的子视图。复制这些视图时,我们仍然引用临时集合的元素。因此必须用指定了类型的 \inlcpp{to<>()} 来创建子集合:
+
+\begin{cpp}
+auto vec = getColl() | std::views::slide(2)
+                     | std::ranges::to<std::vector<std::vector<std::string>>>();
+\end{cpp}
+
+\mySamllsection{slide 视图的类型}
+
+slide 视图可以、通常也应当用范围适配器创建:
+
+\begin{cpp}
+std::views::slide(rg, num)
+rg | std::views::slide(num)
+\end{cpp}
+
+与视图的惯例一致,slide 视图在内部把传入范围保存为视图(借助 \inlcpp{std::views::all()}):
+
+\begin{itemize}
+\item
+对传入的视图直接引用。
+
+\item
+对容器和其他非视图范围,间接引用:左值用 ref\_view,右值用 owning\_view。
+\end{itemize}
+
+例如:
+
+\begin{cpp}
+std::list<int> lst;
+...
+std::views::slide(lst, 3)                               // slide view of ref view to list
+std::views::slide(std::list<int>{}, 3)                  // slide view of owning view to list
+std::views::slide(std::views::iota(1,9), 3)             // slide view to iota view
+\end{cpp}
+
+因此,只要传入范围有效,slide 视图就有效(除非传入临时容器,此时容器被移入一个 owning 视图)。
+
+也可以不用范围适配器直接初始化 slide 视图:
+
+\begin{cpp}
+std::vector<int> coll;
+...
+std::ranges::slide_view v{coll, 3};
+\end{cpp}
+
+\mySamllsection{slide 视图元素的类型}
+
+每个元素的类型是用 \inlcpp{std::views::counted()}(C++20 引入)创建的 num 个元素的子视图。根据所作用范围的特征,\inlcpp{counted(beg, num)} 产生不同类型:
+
+\begin{itemize}
+\item
+若传入的 begin 迭代器是 \inlcpp{contiguous_iterator}(引用存放在连续内存中的元素),产生 \inlcpp{std::span} 视图。适用于原生指针、字符串,以及 \inlcpp{std::vector<>} 或 \inlcpp{std::array<>} 的迭代器。
+
+\item
+否则,若传入的 begin 迭代器是 \inlcpp{random_access_iterator}(支持在元素间来回跳转),产生 \inlcpp{std::ranges::subrange} 视图。适用于 \inlcpp{std::deque<>} 的迭代器。
+
+\item
+否则,产生以 \inlcpp{std::counted_iterator} 为 begin、以 \inlcpp{std::default_sentinel_t} 类型的哑哨兵为 end 的 \inlcpp{std::ranges::subrange} 视图。这意味着子范围中的迭代器在遍历时计数。适用于链表、关联容器和无序容器(哈希表)的迭代器。
+\end{itemize}
+
+这意味着访问子视图元素的 API 取决于底层范围:
+
+\begin{itemize}
+\item
+元素始终提供 \inlcpp{size()}。
+
+\item
+在随机访问范围上,slide 视图的元素提供 \inlcpp{back()} 和 \inlcpp{operator[]}。
+\end{itemize}
+
+上面的示例中,也可以对子视图中的元素使用索引运算符:
+
+\begin{cpp}
+std::vector<std::string> coll{"tic", "tac", "toe", "42", "end"};
+...
+for (auto subRg : coll | std::views::slide(3)) {
+  std::println("{}-{}-{}", subRg[0], subRg[1], subRg[2]);
+}
+\end{cpp}
+
+\mySamllsection{slide 视图与缓存}
+
+为获得更好性能(摊还常数复杂度),当底层范围既不是随机访问范围、也不具有大小时,slide 视图在视图中缓存 \inlcpp{begin()} 的结果。这意味着对 slide 视图元素的第一次遍历可能比后续遍历更昂贵。
+
+此外,当底层范围是纯双向公共范围时,slide 视图在视图中缓存 \inlcpp{end()} 的结果。
+
+当 slide 视图所引用的范围被修改时,缓存可能带来功能性后果。例如:
+
+\filename{ranges/slidecaching.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <list>
+#include <ranges>
+
+int main()
+{
+  std::list coll{1, 2, 3, 4};
+
+  // initialize views:
+  auto v1 = coll | std::views::slide(3);
+  auto v2 = coll | std::views::slide(4);
+
+  // apply views:
+  std::println("coll:      {} =>", coll);
+  std::println(" slide(3): {}", v1);
+  std::println(" slide(4): {}\n", v2);
+
+  // modify underlying range:
+  coll.push_back(5);
+
+  // apply views again:
+  std::println("modified:  {} =>", coll);
+  std::println(" slide(3): {}", v1);
+  std::println(" slide(4): {}\n", v2);
+
+  // create new views and apply them:
+  auto v3 = coll | std::views::slide(3);
+  auto v4 = coll | std::views::slide(4);
+  std::println("new views: {} =>", coll);
+  std::println(" slide(3): {}", v3);
+  std::println(" slide(4): {}\n", v4);
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+coll:       [1, 2, 3, 4] =>
+  slide(3): [[1, 2, 3], [2, 3, 4]]
+  slide(4): [[1, 2, 3, 4]]
+
+modified:   [1, 2, 3, 4, 5] =>
+  slide(3): [[1, 2, 3], [2, 3, 4]]
+  slide(4): [[1, 2, 3, 4]]
+
+new views: [1, 2, 3, 4, 5] =>
+  slide(3): [[1, 2, 3], [2, 3, 4], [3, 4, 5]]
+  slide(4): [[1, 2, 3, 4], [2, 3, 4, 5]]
+\end{shell}
+
+我们分别对三个和四个连续元素的序列做 slide;在修改底层范围之前工作正常。然而,在底层范围末尾追加新元素之后,\inlcpp{end()} 不再正常工作(取决于底层范围,也可能是 \inlcpp{begin()}):新追加的元素被忽略。
+
+这种错误行为的原因是:调用 \inlcpp{std::println()} 打印视图元素时,初始化了最后一个元素的缓存。没有前面的打印语句,第二次输出就会正常(是的,缓存的一个恶劣副作用是:一句打印或调用 \inlcpp{empty()} 都可能改变程序行为)。使用此前未用过的新视图时,一切都符合预期(直到下次修改后再使用这些视图)。
+
+经验法则:slide 视图只临时使用;至少不要在调用过 \inlcpp{begin()}、\inlcpp{end()} 或 \inlcpp{empty()} 的 slide 视图之后,再修改底层范围。
+
+\mySamllsection{slide 视图与 const}
+
+注意,如果 slide 视图正在缓存(即底层范围不是具有大小的随机访问范围),就无法对 const slide 视图迭代。
+
+例如:
+
+\begin{cpp}
+void processElems(const auto& coll)
+{
+  for (const auto& elem : coll) {
+    ...
+  }
+}
+
+std::vector vec{1, 2, 3, 4, 5};
+std::list lst{1, 2, 3, 4, 5};
+
+processElems(vec | std::views::slide(3));              // OK
+processElems(lst | std::views::slide(3));              // ERROR
+\end{cpp}
+
+问题在于:只有未缓存的 const slide 视图才提供 \inlcpp{begin()}。要在通用代码中对该视图只读遍历,必须使用万能/转发引用:
+
+\begin{cpp}
+void processElems(auto&& coll) {
+  ...
+}
+
+std::list lst{1, 2, 3, 4, 5};
+
+processElems(lst | std::views::slide(3));              // OK
+\end{cpp}
+
+\mySamllsection{使用 slide 视图修改元素}
+
+slide 视图是会遇到引用元素问题的视图之一:只要底层范围元素可变,你总能修改 slide 视图引用的元素;即使不用 const 或引用声明元素也是如此。
+
+考虑下面的示例:
+
+\filename{ranges/slideconst.cpp}
+
+\begin{cpp}
+#include <print>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::vector<std::string> coll{"tic", "tac", "toe", "42", "end"};
+  std::println("{}", coll);
+
+  for (const auto& sub : coll | std::views::slide(3)) {
+    std::println("- process {}", sub);
+    sub.front() += '*';   // OK compiles and modifies elements of coll
+  }
+
+  std::println("{}\n", coll);
+}
+\end{cpp}
+
+在视图中使用这些元素时,声明 \inlcpp{sub} 为 const 并不会让 \inlcpp{coll} 中的元素变为 const。程序输出如下:
+
+\begin{shell}
+["tic", "tac", "toe", "42", "end"]
+- process ["tic", "tac", "toe"]
+- process ["tac", "toe", "42"]
+- process ["toe", "42", "end"]
+["tic*", "tac*", "toe*", "42", "end"]
+\end{shell}
+
+要避免意外修改元素,应使用 as\_const 视图:
+
+\begin{cpp}
+for (auto sub : coll | std::views::slide(3) | std::views::as_const) {
+  sub.front() += '*';           // ERROR (good)
+}
+\end{cpp}
+
+\mySamllsection{slide 视图的其他特殊特征}
+
+slide 视图提供自己的迭代器,类别与底层范围相同。
+
+slide 视图的子视图要么是 span 视图,要么是用视图工厂 \inlcpp{std::views::counted()} 创建的 subrange 视图:
+
+\begin{cpp}
+std::vector<int> coll;
+auto v = coll | std::views::slide(3);
+auto sub = v.front();
+static_assert(std::same_as<decltype(sub),
+                          std::span<int, std::dynamic_extent>
+>);
+
+auto iov = std::views::iota(1);
+auto v = iov | std::views::slide(3);
+auto sub = v.front();
+static_assert(std::same_as<decltype(sub),
+  std::ranges::subrange<std::ranges::iterator_t<decltype(iov)>,
+                        std::ranges::iterator_t<decltype(iov)>>
+>);
+\end{cpp}
+
+其迭代器和 API 反映底层范围的迭代器和 API。底层范围是公共范围时,slide 视图才是公共范围。
+
+\mySamllsection{slide 视图的接口}
+
+表 14.7 列出了 slide 视图的 API。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+slide\_view v\{\} & 引用默认构造范围的 slide\_view \\
+slide\_view v\{rg\} & 引用范围 rg 中每个元素的 slide\_view \\
+v.begin() & 返回 begin 迭代器 \\
+v.end() & 返回哨兵(end 迭代器) \\
+v.cbegin() & 返回常量 begin 迭代器 \\
+v.cend() & 返回常量哨兵(end 迭代器) \\
+v.empty() & 返回 v 是否为空(范围支持时可用) \\
+if (v) & 若非空则为 true(\inlcpp{empty()} 已定义时可用) \\
+v.size() & 返回元素个数(引用具有大小的范围时可用) \\
+v.front() & 返回第一个元素(前向迭代时可用) \\
+v.back() & 返回最后一个元素(双向且为公共范围时可用) \\
+v[idx] & 返回第 idx 个元素(随机访问时可用) \\
+v.base() & 返回对 v 所引用或持有范围的引用 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 14.7 类 \code{std::ranges::slide\_view<>} 的操作
+\end{center}
+
+\mySubsubsection{14.5.2}{adjacent 视图}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{属性} & \textbf{说明} \\
+\midrule
+\endfirsthead
+\endhead
+适配器 & \code{std::views::adjacent()} \\
+类型 & \code{std::ranges::adjacent\_view<>} \\
+内容 & num 个连续元素的所有子序列的元组 \\
+元素类型 & 被引用元素的 num 元素 \code{std::tuple<>} \\
+要求 & 至少为前向范围 \\
+类别 & 与传入范围相同,至多为随机访问 \\
+是否具有大小 & 作用于具有大小的范围时 \\
+是否为公共范围 & 作用于公共范围时 \\
+是否为借用范围 & 作用于借用范围时 \\
+缓存 & 无 \\
+可否 const 迭代 & 作用于可 const 迭代的范围时 \\
+const 传播 & 从不(元素 const 失效) \\
+\bottomrule
+\end{longtable}
+
+adjacent 视图引用传入范围中 n 个元素的所有子序列(例如第一、二、三个元素,第二、三、四个元素,依此类推)。类模板 \inlcpp{std::ranges::adjacent_view<>} 定义了一个视图:把传入范围中 n 个元素的所有子序列,引用为带原始元素引用的 num 元素元组。
+
+考虑下面的示例:
+
+\filename{ranges/adjacentview.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::vector<std::string> coll{"tic", "tac", "toe", "42", "end"};
+  std::println("{}\n", coll);
+
+  for (auto [a, b, c] : std::views::adjacent<3>(coll)) {
+    std::println("{}:{}:{}", a, b, c);
+  }
+  std::println("");
+
+  for (auto [a, b, c, d] : coll | std::views::adjacent<4>) {
+    std::println("{}:{}:{}:{}", a, b, c, d);
+  }
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+["tic", "tac", "toe", "42", "end"]
+
+tic:tac:toe
+tac:toe:42
+toe:42:end
+
+tic:tac:toe:42
+tac:toe:42:end
+\end{shell}
+
+可以用一个范围和一个正整数编译期值来初始化视图,指定每个连续元素子序列应含多少元素。借助管道运算符,可以把视图放在管道中间。
+
+每个元素的类型是一个 \inlcpp{std::tuple<>},含底层范围指定数量的被引用元素。
+
+注意,声明 \inlcpp{auto [a, b, c]} 使用了 C++17 引入的结构化绑定特性,可按指定名字直接访问所有元素。也可以像下面这样用 \inlcpp{std::get<>()} 访问元组元素:
+
+\begin{cpp}
+for (auto elem : coll | std::views::adjacent<3>) {
+  std::cout << std::get<0>(elem) << ':' << std::get<1>(elem)
+                                      << ':' << std::get<2>(elem) << '\n';
+}
+\end{cpp}
+
+只要底层范围元素可变,元素就可以被修改。这意味着会遇到引用元素的相关问题。
+
+注意,adjacent 视图与 slide 视图使用相同算法,只是 API 略有不同:
+
+\begin{itemize}
+\item
+adjacent 视图取编译期大小(甚至可以为 0),产生元组的视图。
+
+\item
+slide 视图取运行期大小(必须大于 0),产生视图的视图。
+\end{itemize}
+
+\mySamllsection{警惕 adjacent 视图元素的生命周期}
+
+当元素被移动(使用 as\_rvalue 视图)时,不要把 adjacent 视图用于相应范围。由于元素会被多次处理,它无法工作。例如下面的代码(见 \code{ranges/asrvalueadj.cpp}):
+
+\begin{cpp}
+std::vector<std::string> coll{"tic", "tac", "toe", "47", "11"};
+auto v = coll | std::views::adjacent<2>
+                 | std::views::as_rvalue
+                 | std::ranges::to<std::vector>();
+std::println("{}", v);
+\end{cpp}
+
+输出如下:
+
+\begin{shell}
+[("tic", "tac"), ("", "toe"), ("", "47"), ("", "11")]
+\end{shell}
+
+此外,如果之后还需要元素,不要在未对元素做深拷贝的情况下把 adjacent 视图用于临时容器。详见 \code{ranges/adjacentfatal.cpp}。
+
+\mySamllsection{adjacent 视图的类型}
+
+adjacent 视图可以、通常也应当用范围适配器创建:
+
+\begin{cpp}
+std::views::adjacent<num>(rg)
+rg | std::views::adjacent<num>
+\end{cpp}
+
+与视图的惯例一致,adjacent 视图在内部把传入范围保存为视图(借助 \inlcpp{std::views::all()}):
+
+\begin{itemize}
+\item
+对传入的视图直接引用。
+
+\item
+对容器和其他非视图范围,间接引用:左值用 ref\_view,右值用 owning\_view。
+\end{itemize}
+
+例如:
+
+\begin{cpp}
+std::list<int> lst;
+...
+std::views::adjacent<3>(lst)                              // adjacent view of ref view to list
+std::views::adjacent<3>(std::list<int>{})                 // adjacent view of owning view to list
+std::views::adjacent<3>(std::views::iota(1,9))            // adjacent view to iota view
+\end{cpp}
+
+因此,只要传入范围有效,adjacent 视图就有效(除非传入临时容器,此时容器被移入一个 owning 视图)。
+
+也可以不用范围适配器初始化 adjacent 视图。但由于必须传入子序列大小的模板形参,还必须传入底层视图的类型,这可能需要对底层范围调用 \inlcpp{std::views::all()}:
+
+\begin{cpp}
+std::vector<int> rg;
+...
+std::ranges::adjacent_view<3> v{rg};                                                     // ERROR
+std::ranges::adjacent_view<decltype(std::views::all(rg)), 3> v{rg};                     // OK
+std::ranges::adjacent_view<std::ranges::ref_view<decltype(rg)>, 3> v{rg}; // OK
+\end{cpp}
+
+使用适配器时可以传入 0 作为子序列大小(\inlcpp{std::ranges::zip_view} 类不支持这种情形)。此时所得 adjacent 视图是空视图,因为没有元素被处理。这种行为与完全不传范围时 zip 视图的情形原因相同。
+
+\mySamllsection{adjacent 视图元素的类型}
+
+如前所述,每个元素的类型是一个 \inlcpp{std::tuple<>},其中每项都是底层范围元素的引用。这对元素的读写都有巨大影响,由此得到以下准则:
+
+\begin{itemize}
+\item
+使用 \inlcpp{auto} 或正确元素类型(带引用)。
+
+\item
+把元素整体声明为引用没有收益。
+
+\item
+把元素声明为 const 并不能让元素变为常量。
+\end{itemize}
+
+下面的示例展示了 adjacent 视图元素的正确类型:
+
+\begin{cpp}
+std::vector<std::string> coll{"tic", "tac", "toe"};
+
+for (std::tuple<std::string&, std::string&> elem
+      : coll | std::views::adjacent<2>) {
+  ...
+}
+\end{cpp}
+
+每个元组项的值都是底层范围元素的引用,这样处理 adjacent 视图中的元素时不会复制它们。然而,这也意味着把元素声明为(const)引用并没有收益。使用 \inlcpp{auto} 时同样如此:
+
+\begin{cpp}
+std::vector<std::string> coll{"tic", "tac", "toe"};
+
+for (auto elem : coll | std::views::adjacent<2>) ...                      // good performance
+for (const auto& elem : coll | std::views::adjacent<2>) ...               // not better
+\end{cpp}
+
+如果不使用 \inlcpp{auto},务必确保元素类型正确:不要忘记指定对底层元素使用引用。若遗漏引用,每个元素都会被复制,带来性能损失:
+
+\begin{cpp}
+for (std::tuple<std::string&, std::string&> elem                         // OK
+      : coll | std::views::adjacent<2>) ...
+for (std::tuple<std::string, std::string> elem                           // BAD performance
+      : coll | std::views::adjacent<2>) ...
+\end{cpp}
+
+在第二个循环中,每个元素都被复制,可能导致循环花费的时间明显超过必要水平。
+
+\mySamllsection{使用 adjacent 视图修改元素}
+
+只要底层范围元素可变,你总能修改 adjacent 视图引用的元素;即使不用引用声明元素也是如此。由于元组内部使用指向底层元素的引用,每个 adjacent 元素都是对底层范围元素的引用:
+
+\begin{cpp}
+for (auto elem : coll | std::views::adjacent<3>) {
+  std::get<1>(elem) += "*";            // OK: compiles and modifies elements of coll
+}
+\end{cpp}
+
+或使用结构化绑定:
+
+\begin{cpp}
+for (auto [a, b, c] : coll | std::views::adjacent<3>) {
+  a += "*";                      // OK: compiles and modifies elements of coll
+}
+\end{cpp}
+
+adjacent 视图是会遇到引用元素问题的视图之一:把元素声明为 const 并不能让元素变为 const,你仍然可以修改它们:
+
+\begin{cpp}
+for (const auto& elem : coll | std::views::adjacent<3>) {                          // const no effect
+  std::get<1>(elem) += "*";            // OOPS: still compiles and modifies (!!!)
+}
+\end{cpp}
+
+或:
+
+\begin{cpp}
+for (const auto& [a, b, c] : coll | std::views::adjacent<3>) {                   // const no effect
+  a += "*";                      // OOPS: still compiles and modifies (!!!)
+}
+\end{cpp}
+
+要避免意外修改元素,有两种选择:
+
+\begin{itemize}
+\item
+使用 as\_const 视图:
+\begin{cpp}
+for (auto elem : coll | std::views::adjacent<3> | std::views::as_const) {
+  std::get<1>(elem) += "*";            // ERROR (good)
+}
+\end{cpp}
+
+\item
+用 const 引用完整限定元组成员。例如:
+\begin{cpp}
+using collConstRefT = std::ranges::range_const_reference_t<decltype(coll)>;
+for (std::tuple<collConstRefT, collConstRefT, collConstRefT> elem
+      : coll | std::views::adjacent<3>) {
+  std::get<1>(elem) += "*";          // ERROR (good)
+}
+\end{cpp}
+\end{itemize}
+
+\mySamllsection{adjacent 视图的其他特殊特征}
+
+adjacent 视图提供自己的迭代器,类别与底层范围相同。只有底层范围是公共范围时,adjacent 视图才是公共范围。
+
+\mySamllsection{adjacent 视图的接口}
+
+表 14.8 列出了 adjacent 视图的 API。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+adjacent\_view v\{\} & 引用默认构造范围的 adjacent\_view \\
+adjacent\_view v\{rg\} & 引用范围 rg 中每个元素的 adjacent\_view \\
+v.begin() & 返回 begin 迭代器 \\
+v.end() & 返回哨兵(end 迭代器) \\
+v.cbegin() & 返回常量 begin 迭代器 \\
+v.cend() & 返回常量哨兵(end 迭代器) \\
+v.empty() & 返回 v 是否为空(范围支持时可用) \\
+if (v) & 若非空则为 true(\inlcpp{empty()} 已定义时可用) \\
+v.size() & 返回元素个数(引用具有大小的范围时可用) \\
+v.front() & 返回第一个元素(前向迭代时可用) \\
+v.back() & 返回最后一个元素(双向且为公共范围时可用) \\
+v[idx] & 返回第 idx 个元素(随机访问时可用) \\
+v.base() & 返回对 v 所引用或持有范围的引用 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 14.8 类 \code{std::ranges::adjacent\_view<>} 的操作
+\end{center}
+
+\mySubsubsection{14.5.3}{adjacent\_transform 视图}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{属性} & \textbf{说明} \\
+\midrule
+\endfirsthead
+\endhead
+适配器 & \code{std::views::adjacent\_transform()} \\
+类型 & \code{std::ranges::adjacent\_transform\_view<>} \\
+内容 & num 个连续元素所有子序列的处理结果 \\
+元素类型 & 处理操作的返回类型 \\
+要求 & 至少为前向范围 \\
+类别 & 与传入范围相同,至多为随机访问 \\
+是否具有大小 & 作用于具有大小的范围时 \\
+是否为公共范围 & 作用于公共范围时 \\
+是否为借用范围 & 否 \\
+缓存 & 无 \\
+可否 const 迭代 & 作用于可 const 迭代的范围时 \\
+const 传播 & 从不 \\
+\bottomrule
+\end{longtable}
+
+类模板 \inlcpp{std::ranges::adjacent_transform_view<>} 定义了一个视图:引用传入范围中 n 个元素所有子序列的变换结果。
+
+考虑下面的示例:
+
+\filename{ranges/adjacenttransformview.cpp}
+
+\begin{cpp}
+#include <print>
+#include <string>
+#include <vector>
+#include <ranges>
+
+int main()
+{
+  std::vector<int> coll{47, 11, 0, 8, 15, 14, 13};
+  std::println("{}", coll);
+
+  auto diff = [](auto a, auto b) { return b - a; };
+  for (auto val : coll | std::views::adjacent_transform<2>(diff)) {
+    std::print("{} ", val);
+  }
+  std::println("");
+
+  auto avg = [](auto a, auto b, auto c) { return (a + b + c) / 3.0; };
+  for (auto val : coll | std::views::adjacent_transform<3>(avg)) {
+    std::print("{:.3f} ", val);
+  }
+  std::println("");
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+[47, 11, 0, 8, 15, 14, 13]
+-36 -11 8 7 -1 -1
+19.333 6.333 7.667 12.333 14.000
+\end{shell}
+
+与 adjacent 视图一样,我们处理底层范围中 num 个连续元素的所有子序列。区别在于,该视图随后把这些元素传入一个传入的可调用对象,由后者把这些子序列变换为指定的结果。本例中,我们先取所有两个元素的子序列,计算差值。于是视图产生:
+
+\begin{cpp}
+11-47 0-11 8-0 15-8 14-15 13-14
+\end{cpp}
+
+第二个循环对每个三个元素的子序列应用 \inlcpp{avg()},计算以下元素的平均值:
+
+\begin{cpp}
+47,11,0 11,0,8 0,9,15 8,15,14 15,14,13
+\end{cpp}
+
+可以用一个范围、一个正整数(指定每个连续元素子序列含多少元素)和一个可调用对象(指定如何变换每个子序列)来初始化视图。借助管道运算符,可以把视图放在管道中间。
+
+每个元素的类型是处理每个子序列的可调用对象所产生的类型。
+
+与 adjacent 视图一样,使用适配器时可以传入 0 作为子序列大小(\inlcpp{std::ranges::zip_transform_view} 类不支持这种情形)。此时所得 adjacent\_transform 视图是空视图,因为没有元素被处理。传入的可调用对象仍需不接受参数,但永远不会被调用。
+
+虽然技术上可行,但不应在变换内部修改元素。
+
+\mySamllsection{adjacent\_transform 视图的类型}
+
+adjacent\_transform 视图可以、通常也应当用范围适配器创建:
+
+\begin{cpp}
+std::views::adjacent_transform<num>(rg, func)
+rg | std::views::adjacent_transform<num>(func)
+\end{cpp}
+
+与视图的惯例一致,adjacent\_transform 视图在内部把传入范围保存为视图(借助 \inlcpp{std::views::all()}):
+
+\begin{itemize}
+\item
+对传入的视图直接引用。
+
+\item
+对容器和其他非视图范围,间接引用:左值用 ref\_view,右值用 owning\_view。
+\end{itemize}
+
+例如:
+
+\begin{cpp}
+std::list<int> lst;
+...
+std::views::adjacent_transform<3>(lst, func)                          // view of ref view to list
+std::views::adjacent_transform<3>(std::list<int>{}, func) // view of owning view to list
+std::views::adjacent_transform<3>(std::views::iota(1,9), func) // view to iota view
+\end{cpp}
+
+因此,只要传入范围有效,adjacent\_transform 视图就有效(除非传入临时容器,此时容器被移入一个 owning 视图)。
+
+也可以不用范围适配器初始化 adjacent\_transform 视图。但由于必须传入子序列大小的模板形参,还必须传入底层视图的类型,这可能需要对底层范围调用 \inlcpp{std::views::all()}:
+
+\begin{cpp}
+std::vector<int> coll;
+...
+std::ranges::adjacent_transform_view<3> v{coll, avg};                                  // ERROR
+std::ranges::adjacent_transform_view<decltype(std::views::all(coll)),
+                                      decltype(avg), 3> v{coll, avg};          // OK
+std::ranges::adjacent_transform_view<std::ranges::ref_view<decltype(coll)>,
+                                      decltype(avg), 3> v{coll, avg};          // OK
+\end{cpp}
+
+目前还支持一个奇怪的边界情形:使用适配器时可以传入 0 作为子序列大小,结果初始化一个空视图。由于这既不是一致的边界情形,也缺乏有说服力的用例,不要使用这种行为(标准委员会可能移除该支持)。
+
+adjacent\_transform 视图提供自己的迭代器,类别与底层范围相同。
+
+\mySamllsection{adjacent\_transform 视图元素的类型}
+
+每个元素的类型是元素变换回调所返回的类型。
+
+\mySamllsection{adjacent\_transform 视图的特殊特征}
+
+adjacent\_transform 视图提供自己的迭代器,类别与底层范围相同,但至多为随机访问迭代器。只有底层范围是公共范围时,adjacent\_transform 视图才是公共范围。
+
+\mySamllsection{adjacent\_transform 视图的接口}
+
+表 14.9 列出了 adjacent\_transform 视图的 API。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.58\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+adjacent\_transform\_view v\{\} & 引用默认构造范围的 adjacent\_transform\_view \\
+adjacent\_transform\_view v\{rg\} & 引用范围 rg 中每个元素的 adjacent\_transform\_view \\
+v.begin() & 返回 begin 迭代器 \\
+v.end() & 返回哨兵(end 迭代器) \\
+v.cbegin() & 返回常量 begin 迭代器 \\
+v.cend() & 返回常量哨兵(end 迭代器) \\
+v.empty() & 返回 v 是否为空(范围支持时可用) \\
+if (v) & 若非空则为 true(\inlcpp{empty()} 已定义时可用) \\
+v.size() & 返回元素个数(引用具有大小的范围时可用) \\
+v.front() & 返回第一个元素(前向迭代时可用) \\
+v.back() & 返回最后一个元素(双向且为公共范围时可用) \\
+v[idx] & 返回第 idx 个元素(随机访问时可用) \\
+v.base() & 返回对 v 所引用或持有范围的引用 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 14.9 类 \code{std::ranges::adjacent\_transform\_view<>} 的操作
+\end{center}

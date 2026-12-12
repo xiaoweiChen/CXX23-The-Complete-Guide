@@ -1,0 +1,78 @@
+% 原文标题: 24.2 std::unreachable()
+
+C++23 引入了一个新函数 \inlcpp{std::unreachable()},用于告知编译器:由于程序逻辑,代码中的某个特定位置不可达。
+
+考虑下面的代码:
+
+\begin{cpp}
+enum class StateT { open, atwork, done };
+...
+void foo(StateT state)
+{
+   switch (state) {
+    case StateT::open:
+      start();
+      break;
+    case StateT::atwork:
+      run();
+      break;
+    case StateT::done:
+      stop();
+      break;
+   }
+}
+\end{cpp}
+
+如果我们知道 \inlcpp{foo()} 绝不会用除三个已定义枚举值之外的值调用,就可以在 default 分支调用 \inlcpp{std::unreachable()} 来告知这一点;\inlcpp{std::unreachable()} 定义在 \inlcpp{<utility>} 中(见 \filename{lib/unreachable.cpp}):\footnote{\inlcpp{std::unreachable()} 标准化了编译器通常已具备的特性(gcc 和 Clang 提供 \code{\_\_builtin\_unreachable()},Visual C++ 为此提供 \code{\_\_assume(false)})。}
+
+\begin{cpp}
+#include <utility>               // for std::unreachable()
+...
+
+void foo(StateT state)
+{
+  switch (state) {
+   case StateT::open:
+     start();
+     break;
+   case StateT::atwork:
+     run();
+     break;
+   case StateT::done:
+     stop();
+     break;
+   default:
+    std::unreachable();          // 亲爱的编译器:这里不可达
+  }
+}
+\end{cpp}
+
+加上这一修改后,编译器可能生成不同的代码,跳过对不同于 open、atwork、done 的枚举值的正确处理。
+
+例如(使用 Clang 编译器):
+
+不使用 \inlcpp{std::unreachable()} 时,生成的汇编代码可能如下:
+
+\begin{shell}
+foo(StateT):
+        cmp       edi, 2
+        je        stop()@PLT
+        cmp       edi, 1
+        je        run()@PLT
+        test      edi, edi
+        je        start()@PLT
+        ret
+\end{shell}
+
+使用 \inlcpp{std::unreachable()} 后,生成的汇编代码则可能变为:
+
+\begin{shell}
+foo(StateT):
+        cmp       edi, 2
+        je        stop()@PLT
+        cmp       edi, 1
+        jne       start()@PLT
+        jmp       run()@PLT
+\end{shell}
+
+不过要注意,如果我们违反“不会传入其他值”的承诺,就会导致未定义行为,可能调用错误的函数、造成死循环,或中止程序。

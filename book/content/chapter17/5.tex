@@ -1,0 +1,69 @@
+% 原文标题: 17.5 Ending a Coroutine with co_return
+
+到目前为止,我们都通过到达协程体末尾来结束协程。对于以 \inlcpp{const int&} 声明参数的协程,这可能导致未定义行为。另一种结束协程的方式是使用 \inlcpp{co_return} 语句。
+
+考虑 \inlcpp{fibonacci()} 协程的另一个版本,它根据 \inlcpp{num} 处理特殊情况:
+
+\filename{coro/fibo5.hpp}
+
+\begin{cpp}
+#include <utility>
+#include <generator>
+
+std::generator<long> fibonacci(int num)
+{
+  if (num < 1) {
+    co_return;                     // 结束协程,不产生任何值
+  }
+
+  // 第一个数为 1:
+  long a = 1;
+  long b = 1;
+  co_yield a;               // 以第一个数挂起
+
+  if (num < 2) {
+    co_return;                     // 结束协程,不产生更多值
+  }
+
+  co_yield b;               // 以第二个数挂起
+
+  // 对其余 num-2 个前两数之和循环:
+  for (int i = 2; i < num; ++i) {
+    auto sum = a + b;
+    co_yield sum;          // 以前两数之和挂起
+    a = std::exchange(b, sum);
+  }
+}
+\end{cpp}
+
+在这个版本中,\inlcpp{co_return} 结束协程时不产生任何额外值。它的作用相当于在该处到达了协程体末尾。
+
+有了这种处理,可以调用:
+
+\filename{coro/fibo5main.cpp}
+
+\begin{cpp}
+#include <print>
+#include "fibo5.hpp"
+
+int main()
+{
+  std::println("{}", fibonacci(20));
+  std::println("{}", fibonacci(0));
+  std::println("{}", fibonacci(1));
+  std::println("{}", fibonacci(-5));
+  std::println("{}", fibonacci(3));
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+[1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1597, 2584, 4181, 6765]
+[]
+[1]
+[]
+[1, 1, 2]
+\end{shell}
+
+在协程中,\inlcpp{co_return} 不能用于返回值。\inlcpp{co_yield} 是把值交付给调用方的唯一方式。

@@ -1,0 +1,142 @@
+% 原文标题: 12.2 Overview of All Views
+
+表 12.1 列出了随 C++23 提供的全部视图及其他有用的管道组件,其中包含随 C++20 引入的所有视图(以及一个来自 C++17 的视图)。
+
+可以看到,我们有不同的视图类别:
+
+\begin{itemize}
+\item
+前两组通常位于管道的开头,要么包装某个底层数据,要么自行生成值。
+
+\item
+过滤视图选取或跳过特定元素。
+
+\item
+转换视图对视图元素执行某种处理。处理可以是对每个元素的计算,也可以是改变其类型(例如把元素变为 const)。
+
+\item
+子序列视图处理视图中由 \inlcpp{n} 个元素构成的子序列。
+
+\item
+拆分视图把一个范围的元素分组到不同的子视图中。
+
+\item
+组合视图组合或处理同一范围或多个范围中相邻/对应的元素。
+
+\item
+可变视图可以改变元素的顺序。
+\end{itemize}
+
+\mySubsubsection{12.2.1}{类型与命名空间}
+
+通常,每个视图都有一个类型,以及一个用于创建它的便利函数。例如,filter 视图的类型是 \inlcpp{std::ranges::filter_view},通过适配器 \inlcpp{std::views::filter()} 创建:
+
+\begin{cpp}
+std::views::filter( ... )      // creates a view of type std::ranges::filter_view<>
+\end{cpp}
+
+注意这里涉及不同的命名空间:
+
+\begin{itemize}
+\item
+原始视图类型通常位于命名空间 \inlcpp{std::ranges}。
+
+\item
+所有范围适配器和工厂位于命名空间 \inlcpp{std::views}(它是 \inlcpp{std::ranges::views} 的别名)。
+
+\item
+\inlcpp{std::span}、\inlcpp{std::string_view} 和 \inlcpp{std::generator<>} 位于命名空间 \inlcpp{std}(各自有独立头文件)。
+\end{itemize}
+
+一般而言,最好使用定义在 \inlcpp{std::views} 命名空间中的范围适配器和工厂。适配器更简短、更易用,可以(在受支持时)用在管道中间,能正确处理临时范围,并可能提供一些优化。不过在某些情况下,还提供了更通用的适配器/工厂,它可以创建不同的视图。
+
+对于有些视图,根本没有提供适配器/工厂,这意味着必须直接使用视图类型。最重要的例子是:从一对迭代器、或迭代器与哨兵创建视图。这种情况下,必须直接初始化一个 \inlcpp{std::ranges::subrange} 或 \inlcpp{std::span}。
+
+表 12.2 列出了那些需要采用特殊机制创建的标准视图和管道元素。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.34\textwidth}>{\raggedright\arraybackslash}p{0.42\textwidth}>{\raggedright\arraybackslash}p{0.16\textwidth}}
+\toprule
+\textbf{视图} & \textbf{效果} & \textbf{版本} \\
+\midrule
+\endfirsthead
+\endhead
+\multicolumn{3}{l}{\textbf{基本包装:}} \\
+ref\_view & 引用初始范围的视图 & C++20 \\
+owning\_view & 持有初始范围所有权的视图 & C++20 \\
+subrange & 覆盖从 begin 到 end 元素的视图(持有迭代器和哨兵) & C++20 \\
+string\_view & 字符序列的视图 & C++17 \\
+span & 连续内存中元素的视图(持有 begin 和大小) & C++20 \\
+istream\_view & 从 I/O 流读取元素的视图 & C++20 \\
+\multicolumn{3}{l}{\textbf{生成:}} \\
+iota\_view & 递增数值的生成器 & C++20 \\
+repeat\_view & 指定值的多个/无限个元素 & C++23 \\
+single\_view & 恰好包含一个值的视图 & C++20 \\
+empty\_view & 不含任何元素的视图 & C++20 \\
+generator<> & 由协程生成的元素的视图 & C++23 \\
+\multicolumn{3}{l}{\textbf{过滤:}} \\
+filter\_view & 所有匹配谓词的元素(使用时需当心) & C++20 \\
+take\_view & 前(至多) num 个元素 & C++20 \\
+take\_while\_view & 所有匹配谓词的前置元素 & C++20 \\
+drop\_view & 除前 num 个元素外的全部元素 & C++20 \\
+drop\_while\_view & 除匹配谓词的前置元素外的全部元素 & C++20 \\
+stride\_view & 每隔第 n 个元素 & C++23 \\
+\multicolumn{3}{l}{\textbf{转换:}} \\
+transform\_view & 所有元素转换后的值 & C++20 \\
+elements\_view & 所有元素的第 idx 个成员/属性 & C++20 \\
+keys\_view & 所有元素的第一个成员 & C++20 \\
+values\_view & 所有元素的第二个成员 & C++20 \\
+enumerate\_view & 所有元素及其下标的元组 & C++23 \\
+common\_view & 迭代器和哨兵类型相同的全部元素 & C++20 \\
+as\_const\_view & 全部元素变为 const & C++23 \\
+as\_rvalue\_view & 全部元素采用移动语义(使用时需当心) & C++23 \\
+\multicolumn{3}{l}{\textbf{子序列:}} \\
+slide\_view & 范围中所有 num 个元素子序列的子视图 & C++23 \\
+adjacent\_view & 范围中所有 num 个元素子序列的元组 & C++23 \\
+\code{adjacent\_transform\_view} & 范围中 num 个元素子序列处理后的结果 & C++23 \\
+\multicolumn{3}{l}{\textbf{拆分:}} \\
+split\_view & 按分隔符拆分后所有元素的子视图 & C++20 \\
+lazy\_split\_view & 同样适用,且可用于输入范围和常量范围 & C++20 \\
+chunk\_view & num 个连续元素的子视图(最后一个可能更小) & C++23 \\
+chunk\_by\_view & 具有相同特征的连续元素的子视图 & C++23 \\
+\multicolumn{3}{l}{\textbf{组合范围:}} \\
+join\_view & 多个子范围的全部元素 & C++20 \\
+join\_with\_view & 多个子范围的全部元素,并带有分隔元素 & C++23 \\
+zip\_view & 多个范围对应元素的元组 & C++23 \\
+zip\_transform\_view & 多个范围对应元素处理后的结果 & C++23 \\
+cartesian\_product\_view & 多个范围元素所有排列的元组 & C++23 \\
+\multicolumn{3}{l}{\textbf{可变:}} \\
+reverse\_view & 逆序的全部元素 & C++20 \\
+to<>() & 全部元素存储(排序)到临时容器中(非视图) & C++20 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 12.1 C++20 与 C++23 的全部视图及管道组件
+\end{center}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.34\textwidth}>{\raggedright\arraybackslash}p{0.42\textwidth}>{\raggedright\arraybackslash}p{0.16\textwidth}}
+\toprule
+\textbf{类型} & \textbf{创建方式} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+std::ranges::subrange & 直接初始化,或用 std::views::counted() & 覆盖 begin 和 end 的视图;覆盖 begin 和大小的视图 \\
+std::span & 直接初始化,或用 std::views::counted() & 连续内存上的视图;由 begin 和大小得到同样的视图 \\
+std::generator & 声明为协程 & 覆盖生成值的视图 \\
+std::ranges::ref\_view & 间接供其他视图使用,或用 std::views::all() & 覆盖尚非视图的左值范围的视图 \\
+\code{std::ranges::owning\_view} & 间接供其他视图使用,或用 std::views::all() & 覆盖尚非视图的右值范围的视图 \\
+std::basic\_string\_view & 直接初始化 & 字符序列的视图 \\
+\quad std::string\_view & 直接初始化 & char 序列 \\
+\quad std::u8string\_view & 直接初始化 & char8\_t 序列 \\
+\quad std::u16string\_view & 直接初始化 & char16\_t 序列 \\
+\quad std::u32string\_view & 直接初始化 & char32\_t 序列 \\
+\quad std::wstring\_view & 直接初始化 & wchar\_t 序列 \\
+容器类型 & std::ranges::to<type>() & 装入所有处理后元素临时结果的容器 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表 12.2 特殊视图及管道组件
+\end{center}
+
+ref 视图和 owning 视图通常是在一个视图用尚非视图的范围初始化时间接创建的。

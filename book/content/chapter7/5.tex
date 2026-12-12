@@ -1,0 +1,147 @@
+% 原文标题: 7.5 Details of Deducing this as an Explicit Object Parameter
+
+下面我们梳理把 this 推导为显式对象参数的规则。
+
+\mySubsubsection{7.5.1}{在哪里可以推导 this}
+
+首先,总结一下该特性可以用在哪些地方:
+
+\begin{itemize}
+\item
+推导 this 可用于实现非静态成员函数(包括用于定义操作符的成员函数)。
+
+\item
+虚成员函数不允许把 this 推导为显式对象参数。
+\end{itemize}
+
+\mySubsubsection{7.5.2}{如何推导 this}
+
+声明推导 this 的成员函数时,适用以下规则:
+
+\begin{itemize}
+\item
+显式对象参数必须是第一个参数。因此,\inlcpp{this} 只能用在第一个参数的开头。
+
+\item
+成员函数内部不允许以其他方式使用 \inlcpp{this}。这也意味着成员函数体内不能使用 \inlcpp{*this}。
+
+\item
+参数之后既不允许使用 const 限定符,也不允许使用引用限定符。
+
+\item
+必须通过显式对象参数来访问调用成员函数所针对对象的成员:
+
+\begin{cpp}
+class MyType {
+  int value;
+  ...
+  void printValue(this Person& self) {
+    std::cout << self.name << '\n';            // OK
+    std::cout << name << '\n';                 // ERROR
+    std::cout << this->name << '\n';           // ERROR
+  }
+};
+\end{cpp}
+
+\item
+显式对象参数既可以声明为引用参数,也可以声明为值参数。
+
+\item
+显式对象参数可以是定义所在类的类型,也可以是泛型类型(如模板参数或 \inlcpp{auto})。
+
+\item
+该参数不能是可变模板参数。
+\end{itemize}
+
+\mySubsubsection{7.5.3}{带推导 this 的重载}
+
+可以同时用隐式方式和显式方式处理被调用对象,来重载成员函数。不过,不能用两种语法重载同一个成员函数(本质上等同于以相同类型声明 this)。
+
+例如:
+
+\begin{cpp}
+class MyType {
+  ...
+  void foo() const;                      // equivalent to void foo(this const MyType&)
+  void foo(this MyType&&);               // OK as overload
+  void foo(this const MyType&);          // ERROR as overload of the first definition of foo()
+};
+\end{cpp}
+
+this 参数的类型甚至可以不同。不过这需要一次隐式转换。例如:
+
+\begin{cpp}
+struct MyType {
+  ...
+  MyType(int = 0) {}
+  operator MyOtherType() {return S{};}
+  void foo(this const MyOtherType&) {}
+};
+
+MyType obj;
+obj.foo();      // calls foo(MyOtherType{obj})
+\end{cpp}
+
+\mySubsubsection{7.5.4}{推导 this 的成员函数类型}
+
+从技术上讲,带显式对象参数的成员函数遵循静态成员函数的规则。
+
+考虑下面的代码:
+
+\begin{cpp}
+struct MyType {
+  void leg (int, int) const;                       // legacy member function
+  void ded (this const MyType&, int, int); // member function with explicit object parameter
+};
+\end{cpp}
+
+在类声明之外给出定义时,同样需要关键字 \inlcpp{this}:
+
+\begin{cpp}
+void MyType::ded(this const MyType&, int, int)
+{
+  ...
+}
+\end{cpp}
+
+这些成员函数的类型如下:
+
+\begin{itemize}
+\item
+\inlcpp{&MyType::leg} 的类型为 \inlcpp{void (MyType::*)(int, int) const}。
+
+\item
+\inlcpp{&MyType::ded} 的类型为 \inlcpp{void(*)(const MyType&, int, int)}。
+\end{itemize}
+
+正因如此,使用指针调用成员函数的规则也有所不同:
+
+\begin{cpp}
+MyType obj;
+
+obj.leg(47, 11);                       // OK: direct call
+obj.ded(47, 11);                       // OK: direct call
+
+auto pLeg = &MyType::leg;
+(obj.*pLeg)(47, 11);                   // OK
+pLeg(obj, 47, 11);                     // ERROR: needs .*
+
+auto pDed = &MyType::ded;
+(obj.*pDed)(47, 11);                   // ERROR: .* not allowed
+pDed(obj, 47, 11);                     // OK
+\end{cpp}
+
+唯一能够忽略成员函数声明方式的办法,是使用 \inlcpp{std::invoke()}:
+
+\begin{cpp}
+#include <functional>
+...
+MyType obj;
+auto pLeg = &MyType::leg;
+auto pDed = &MyType::ded;
+
+std::invoke(pLeg, obj, 47, 11);        // OK
+std::invoke(pDed, obj, 47, 11);        // OK
+\end{cpp}
+
+为了适应成员函数不同的实现方式,通过指针调用时应始终使用 \inlcpp{std::invoke()}。

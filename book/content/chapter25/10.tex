@@ -1,0 +1,8 @@
+
+
+\mySamllsection{万能引用，universal reference}
+一种可以普遍地引用任意对象、同时又不使其成为 const 的引用。它还可以延长返回值的生命周期。其声明形式为模板参数的右值引用（\inlcpp{T&&}），或使用 \inlcpp{auto&&}。
+
+万能引用适合配合 \inlcpp{std::forward<>()} 完美转发实参（正因如此，C++ 标准称之为转发引用）。
+
+不过，它们也是唯一一类可以引用任意表达式（左值和右值）、同时又不把值变为 const 的引用。因此，在声明接受视图的泛型函数的形参时，它们是必不可少的。关于万能引用的更多细节，可参见我的书《C++ Move Semantics – The Complete Guide》：\url{https://www.cppmove.com}。

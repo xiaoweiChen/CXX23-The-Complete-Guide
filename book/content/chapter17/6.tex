@@ -1,0 +1,28 @@
+% 原文标题: 17.6 Other Basic Aspects of std::generator<> Coroutines
+
+使用 \inlcpp{std::generator<>} 类模板时,还有另外几个基本方面需要了解。
+
+\begin{itemize}
+\item
+生成器协程是一个输入范围。在其生命周期内,只能从 \inlcpp{begin()} 到 \inlcpp{end()} 对所有值迭代一次:
+\begin{itemize}
+\item
+两次调用 \inlcpp{begin()} 会导致未定义行为。
+
+\item
+不能调用 \inlcpp{empty()}(因为这会已经调用 \inlcpp{begin()})。
+
+\item
+不能调用 \inlcpp{size()}。
+
+\item
+不能用 \inlcpp{operator--} 反向迭代。
+\end{itemize}
+详细内容见详述协程接口的章节。
+
+\item
+协程内部任何未在局部处理的异常,都会传播到启动或恢复该协程的调用处。也就是说,如果协程抛出异常,\inlcpp{begin()} 与 \inlcpp{++} 都可能抛出异常。详细内容见处理生成器异常的章节。
+
+\item
+协程的初始化与恢复可以发生在不同线程。当然,必须确保不会有两个线程并发恢复同一个协程。
+\end{itemize}

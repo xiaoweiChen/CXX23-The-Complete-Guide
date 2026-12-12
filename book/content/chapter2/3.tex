@@ -1,0 +1,21 @@
+% 原文标题: 2.3 Using the Standard Modules in Practice
+
+导入标准模块需要编译器的特殊支持。编译器必须预编译整个C++标准库，才能把它作为模块提供。
+
+在实践中，编译器对模块技术的支持仍然不够理想和自然。因此:
+
+本书中我不会使用 \inlcpp{import std;}。
+
+相反，我始终会使用必需的头文件:
+
+\begin{cpp}
+// instead of
+//   import std;
+// I will still use something like:
+#include <iostream>
+#include <print>
+#include <vector>
+#include <ranges>
+
+...
+\end{cpp}

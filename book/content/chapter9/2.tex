@@ -1,0 +1,462 @@
+% 原文标题: 9.2 std::expected<> Types and Operations
+
+本节详细介绍 \inlcpp{std::expected<>} 的类型和操作。
+
+\mySubsubsection{9.2.1}{std::expected<> 的类型}
+
+在头文件 \inlcpp{<expected>} 中,C++ 标准库按如下方式定义类 \inlcpp{std::expected<>}:
+
+\begin{cpp}
+namespace std {
+  template<typename ValueT, typename ErrorT> class expected;
+}
+\end{cpp}
+
+此外,还定义了以下类型和对象:
+
+\begin{itemize}
+\item
+辅助类 \inlcpp{std::unexpected<>},用于为 expected 对象持有意外值。
+
+\item
+异常类 \inlcpp{std::bad_expected_access},派生自 \inlcpp{std::exception},用于在无值时进行带检查的值访问。
+\end{itemize}
+
+expected 对象还使用定义在 \inlcpp{<utility>} 中的对象 \inlcpp{std::in_place}(类型为 \inlcpp{std::in_place_t})和定义在 \inlcpp{<expected>} 中的 \inlcpp{std::unexpect}(类型为 \inlcpp{std::unexpect_t})来初始化 expected 对象的值。
+
+在类 \inlcpp{std::expected<>} 内部,定义了以下公有类型成员:
+
+\begin{itemize}
+\item
+\inlcpp{value_type}:预期值的类型(第一个模板参数)。
+
+\item
+\inlcpp{error_type}:意外值的类型(第二个模板参数)。
+
+\item
+\inlcpp{unexpected_type}:对应的 \inlcpp{std::unexpected} 类型(用第二个模板参数实例化)。
+\end{itemize}
+
+例如:
+
+\begin{cpp}
+std::expected<int, std::string> e1;           // string value or error message
+
+decltype(e1)::value_type                  // int
+decltype(e1)::error_type                  // std::string
+decltype(e1)::unexpected_type             // std::unexpected<std::string>
+\end{cpp}
+
+\mySubsubsection{9.2.2}{std::expected<> 的操作}
+
+表 9.1 列出了为 \inlcpp{std::expected<>} 提供的全部操作。
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.40\textwidth}>{\raggedright\arraybackslash}p{0.54\textwidth}}
+\toprule
+\textbf{操作} & \textbf{效果} \\
+\midrule
+\endfirsthead
+\endhead
+\code{expected\{\}} & 创建一个持有默认构造预期值的对象 \\
+\code{expected\{val\}} & 用传入的值初始化对象 \\
+\code{expected\{std::in\_place, args\}} & 创建一个对象,其值用传入的实参初始化 \\
+\code{expected\{std::unexpected\{val\}\}} & 创建一个持有意外值的对象 \\
+\code{expected\{std::unexpect, args\}} & 创建一个对象,其意外值用传入的实参初始化 \\
+析构函数 & 析构一个 expected 对象 \\
+\code{=} & 赋入一个新值、意外值,或另一个 expected 对象 \\
+\code{emplace(args)} & 赋入一个用传入实参初始化的新值 \\
+\code{has\_value()} & 返回对象是否有值 \\
+转换为 bool & 返回对象是否有值 \\
+\code{*} & 预期值的引用(无预期值时为未定义行为) \\
+\code{->} & 访问预期值的成员(无预期值时为未定义行为) \\
+\code{value()} & 预期值的引用(无预期值时抛出异常) \\
+\code{value\_or(val)} & 有预期值时返回该值,否则返回回退实参 val \\
+\code{error()} & 意外值的引用(对象有值时为未定义行为) \\
+\code{error\_or(val)} & 有意外值时返回该值,否则返回回退值 val;按值返回 \\
+\code{and\_then(op)} & 单子操作:有值时对值调用 op \\
+\code{or\_else(op)} & 单子操作:有意外值时对意外值调用 op \\
+\code{transform(op)} & 单子操作:有值时用 op 转换值 \\
+\code{transform\_error(op)} & 单子操作:有意外值时用 op 转换意外值 \\
+\code{swap()} & 在两个对象之间交换预期/意外值 \\
+\code{==, !=} & 检查与预期值或意外值是否相等,或检查两个 expected 对象是否相等 \\
+\bottomrule
+\end{longtable}
+
+\begin{center}
+表9.1 std::expected<> 的操作
+\end{center}
+
+\mySamllsection{构造}
+
+注意,与 \inlcpp{std::optional<>} 不同,类 \inlcpp{std::expected<>} 的默认构造函数用一个预期值初始化对象。该默认值是值初始化的:对于基本数据类型即为零初始化,其余类型则为默认构造:
+
+\begin{cpp}
+std::optional<int> opt;
+if (opt) ...                // false
+
+std::expected<int, int> exp;
+if (exp) ...          // true (value is 0)
+\end{cpp}
+
+如果预期类型不可默认构造,调用默认构造函数是错误的。
+
+可以用预期值或意外值初始化 expected 对象。对于后者,提供了辅助类 \inlcpp{std::unexpected<>}:
+
+\begin{cpp}
+std::expected<int, std::string> e1{42};
+std::expected<int, std::string> e2{std::unexpected{"novalue"}};
+\end{cpp}
+
+特殊构造函数允许分别把一个或多个实参直接传给预期类型或意外类型的构造函数:
+
+\begin{cpp}
+// init expected value with multiple args:
+std::expected<std::pair<int,int>, int> e5{std::in_place, 47, 11};
+
+// init unexpected value with multiple args:
+std::expected<int, std::tuple<int,std::string>> e6{std::unexpect, 42, "truth"};
+\end{cpp}
+
+注意,接受多个实参的构造函数是显式的,因此不能用等号初始化:
+
+\begin{cpp}
+std::expected<std::pair<int,int>, int> e7 = {std::in_place, 47, 11};                // ERROR
+
+std::expected<int, std::tuple<int,std::string>> e8 = {std::unexpect,                 // ERROR
+                                                       42, "truth"};
+\end{cpp}
+
+\mySamllsection{检查是否有值}
+
+要检查 expected 对象是否有值,可以调用 \inlcpp{has_value()},或在布尔表达式中使用它:
+
+\begin{cpp}
+std::expected<int, int> exp = 42;
+
+if (exp.has_value()) ...             // true
+if (exp) ...                         // true
+if (!exp) ...                        // false
+\end{cpp}
+
+\mySamllsection{用 * 和 -> 访问值}
+
+要访问值,必须使用指针语法(与 \inlcpp{std::optional<>} 一样):
+
+\begin{itemize}
+\item
+借助运算符 \inlcpp{*},可以直接访问 expected 对象底层的值。
+
+\item
+运算符 \inlcpp{->} 用于访问预期值的成员。
+\end{itemize}
+
+例如:
+
+\begin{cpp}
+std::expected<std::pair<int,int>, std::string> exp{std::in_place, 47, 11};
+
+if (exp) {
+  std::println("value: {}", *exp);               // prints whole pair
+  std::println("first: {}", exp->first);         // prints 47
+}
+\end{cpp}
+
+注意,这些运算符要求 expected 对象持有预期值。在没有预期值时使用它们属于未定义行为:
+
+\begin{cpp}
+std::expected<std::pair<int,int>, std::string> exp{std::unexpect, "no value"};
+
+std::println("value: {}", *exp);                 // undefined behavior
+std::println("first: {}", exp->first);           // undefined behavior
+\end{cpp}
+
+在实践中,这两条输出语句都能编译通过,并打印出某些任意输出(取决于对象如何把持有意外值的内存解释为预期值)。
+
+\mySamllsection{用 value() 访问值}
+
+也可以使用 \inlcpp{value()},在没有预期值时抛出 \inlcpp{std::bad_expected_access} 异常:
+
+\begin{cpp}
+std::cout << exp.value();                   // throws std::bad_expected_value if no value
+\end{cpp}
+
+\inlcpp{std::bad_expected_access} 直接派生自 \inlcpp{std::exception}。除了返回平台相关消息的常规成员函数 \inlcpp{what()} 外,还可以调用 \inlcpp{error()} 获取意外值:
+
+\begin{cpp}
+try {
+  std::expected< ... , std::string> exp{ ... };
+  ...
+  std::cout << exp.value();                  // throws std::bad_expected_value if no value
+  ...
+}
+catch (const std::bad_expected_value& e) {
+  std::cerr << "EXCEPTION: " << e.what() << '\n';               // platform message
+  std::cerr << "               (" << e.error() << ")\n"; // unexpected message
+}
+\end{cpp}
+
+\mySamllsection{用 value\_or() 访问值}
+
+最后,可以取值并传入一个回退值;当 expected 对象没有值时使用该回退值。这往往是把 expected 值写入流的最简单方式:
+
+\begin{cpp}
+std::expected<std::string, std::string> exp;
+...
+std::cout << exp.value_or("NO VALUE");               // OK (writes NO VALUE if no value)
+\end{cpp}
+
+注意,回退值必须可转换为预期值的类型。
+
+\inlcpp{value()} 和 \inlcpp{value_or()} 之间有一个细微差别,值得留意:\inlcpp{value_or()} 总是按值返回,而 \inlcpp{value()} 按引用返回。这意味着类似下面的调用:
+
+\begin{cpp}
+std::cout << exp.value_or("NO VALUE");              // OK (writes NO VALUE if no value)
+\end{cpp}
+
+可能会分配内存,而下面这段代码可以避免:
+
+\begin{cpp}
+if (exp) {
+  std::cout << *exp;
+}
+else {
+  std::cout << "NO VALUE";
+}
+\end{cpp}
+
+当作用于临时对象(右值)时,\inlcpp{value_or()} 按值返回被移动的内部值,即内部值不再拷贝构造。对于仅可移动的类型,这是让 \inlcpp{value_or()} 能够工作的唯一方式,因为左值对应的重载要求内部对象可拷贝。
+
+(感谢 Alexander Brockmöller 指出这一点。)
+
+\mySamllsection{访问意外值}
+
+访问 expected 对象的意外值使用不同的成员函数,但遵循与访问预期值相同的规则:
+
+\begin{itemize}
+\item
+\inlcpp{error()} 按引用返回意外值。对持有预期值的对象调用它属于未定义行为。
+
+\item
+\inlcpp{error_or()} 在有意外值时返回意外值,否则返回一个回退值。该值按值返回。
+\end{itemize}
+
+\mySamllsection{访问临时对象的值}
+
+请注意,运算符 \inlcpp{*}、\inlcpp{value()} 和 \inlcpp{error()} 都按引用返回内部对象或错误值。因此,在直接对临时返回值调用这些操作时必须小心。
+
+假设你有一个返回预期字符串的函数:
+
+\begin{cpp}
+std::expected<std::string, std::string> getExpString();
+\end{cpp}
+
+用预期值初始化一个新对象总是安全的(前提是你知道确有值):
+
+\begin{cpp}
+auto val1 = getExpString().value();                 // OK: copy of contained object or exception
+auto val2 = *getExpString();                        // OOPS: runtime ERROR if there is no expected value
+\end{cpp}
+
+然而,直接引用返回的预期值则是麻烦的根源:
+
+\begin{cpp}
+const auto& r1 = getExpString().value(); // ERROR: reference to destroyed expected object
+auto&& r2 = getExpString().value();                 // ERROR: reference to destroyed expected object
+\end{cpp}
+
+问题在于用临时(expected)对象的值初始化引用。按规则,引用会延长 \inlcpp{value()} 返回引用的生命周期,但不会延长该引用所指向的临时对象的生命周期。这意味着 \inlcpp{getExpString()} 返回的 expected 对象在初始化结束后生命周期即告结束,因此 \inlcpp{r1} 和 \inlcpp{r2} 引用的是已经不再存在的值,使用它们会导致未定义行为。
+
+应改为初始化一个值,或延长临时值的生命周期:
+
+\begin{cpp}
+const auto& r1 = getExpString();                     // extend lifetime of returned unexpected value
+const auto& val = r1.value();                        // OK
+...
+\end{cpp}
+
+得益于 C++23 对基于范围的 for 循环的修复,遍历临时 expected 对象的值是安全的:
+
+\begin{cpp}
+std::expected<std::vector<int>, std::string> getExpData();
+...
+for (int i : getExpData().value()) {          // OK: safe since C++23
+  std::cout << i << '\n';
+}
+\end{cpp}
+
+出于同样的原因,引用临时对象的意外值时也必须谨慎:
+
+\begin{cpp}
+const auto& u1 = getExpString().error(); // ERROR: reference to destroyed expected object
+auto u2 = getExpString().error();                    // OK
+\end{cpp}
+
+同样,要初始化指向意外值的引用,必须延长临时值的生命周期:
+
+\begin{cpp}
+const auto& r1 = getExpString();                  // extend lifetime of returned unexpected value
+if (!r1) {
+  const auto& msg = r1.error();                   // OK
+  ...
+}
+\end{cpp}
+
+\mySamllsection{修改值}
+
+与初始化相对应,提供了赋值和 \inlcpp{emplace()} 操作:
+
+\begin{cpp}
+std::expected<std::pair<int,int>, std::string> exp; // holds expected value pair0,0
+exp = std::unexpected{"novalue"};                            // holds unexpected value
+exp = {47,11};                                               // holds expected value
+exp.emplace(48, 12);                                         // holds other expected value
+\end{cpp}
+
+只要知道 expected 对象持有值,也可以直接修改它:
+
+\begin{cpp}
+std::expected<std::pair<int,int>, std::string> exp; // holds expected value pair0,0
+exp->first = 47;                                             // OK
+
+exp = std::unexpected{"novalue"};                            // holds unexpected value
+exp->first = 47;                                             // RUNTIME ERROR
+*exp = {47,11};                                              // RUNTIME ERROR
+exp = {47,11};                                               // OK
+\end{cpp}
+
+对于持有意外值的 expected 对象,同样适用这些规则:
+
+\begin{cpp}
+exp = std::unexpected{"novalue"};                             // holds unexpected value
+exp.error() = "really no value";                              // OK
+
+exp = {47,11};                                               // holds expected value
+exp.error() = "really no value";                             // RUNTIME ERROR
+\end{cpp}
+
+\mySamllsection{比较}
+
+可以检查 expected 对象是否相等。两个 expected 对象相等,当且仅当它们要么持有相等的预期值,要么持有相等的意外值。
+
+注意,可以把它与另一个 expected 对象、一个 \inlcpp{std::unexpected} 对象,或直接与预期类型的值进行比较。支持隐式类型转换。
+
+例如:
+
+\begin{cpp}
+std::expected<std::string, std::string> exp{"hello"};
+std::expected<std::string, std::string> err{std::unexpect, "novalue"};
+
+exp == err                                // false
+exp == "hello"                            // true
+err == std::unexpected{"novalue"}         // true
+\end{cpp}
+
+不支持关系比较运算符(与 \inlcpp{std::optional<>} 不同)。
+
+\mySamllsection{移动语义}
+
+\inlcpp{std::expected<>} 也支持移动语义。如果整体移动对象,则预期值或意外值被移动。其结果是,被移动后的 expected 对象仍然持有预期值或意外值,但通常不指定是哪一个。
+
+不过,你也可以把值移入或移出内部对象。例如:
+
+\begin{cpp}
+std::expected<std::string, std::string> exp;               // holds empty string as expected value
+
+std::string s = "a very very very long string";
+exp = std::move(s);                                          // OK, moves
+
+std::string s2 = *exp;                                       // OK, copies the expected value
+std::string s3 = std::move(*exp);                            // OK, moves the expected value
+\end{cpp}
+
+注意,最后一次调用之后,\inlcpp{exp} 仍然持有一个字符串值,但与通常的被移动对象一样,该值未指定。因此,只要不对其值作任何假设,就可以继续使用它;尤其可以在那里赋入一个新的字符串值。
+
+\mySamllsection{单子操作}
+
+为便于串联调用一系列可能失败的处理操作,C++23 引入了单子操作。
+
+假设你有下面三个函数:把一行读入字符串、把字符串转换为整数、对整数值求平方。这三个函数都可能失败,因此都使用 expected 对象返回值或错误消息:
+
+\begin{cpp}
+// read next line (might have no data):
+std::expected<std::string, std::string> readLine(std::istream& is);
+
+// convert string to int (might not be a valid int):
+std::expected<int, std::string> asInt(const std::string& s);
+
+// square an int value (might overflow):
+std::expected<unsigned, std::string> square(int val);
+\end{cpp}
+
+借助单子操作,可以简单地依次调用一串处理操作,然后再检查结果(完整代码见 \inlcpp{lib/expmonadic.cpp}):
+
+\begin{cpp}
+// read next line, convert to int, and square:
+std::expected exp = readLine(strm).and_then(asInt).and_then(square);
+if (exp) {
+  std::cout << *exp << '\n';
+}
+else {
+  std::cout << "ERROR: " << exp.error() << "\n";
+}
+\end{cpp}
+
+如果不使用单子操作,就必须实现类似下面的代码(完整代码见 \inlcpp{lib/expchain.cpp}):
+
+\begin{cpp}
+std::expected expLine = readLine(strm);          // read next line
+if (!expLine) {
+  std::cout << "ERROR: " << expLine.error() << '\n';
+}
+else {
+  std::expected expInt = asInt(*expLine);    // convert to int
+  if (!expInt) {
+    std::cout << "ERROR: " << expInt.error() << '\n';
+  }
+  else {
+    std::expected expSqu = square(*expInt); // compute square
+    if (!expSqu) {
+      std::cout << "ERROR: " << expSqu.error() << '\n';
+    }
+    else {
+      std::cout << *expSqu << '\n';
+    }
+  }
+}
+\end{cpp}
+
+关于 \inlcpp{std::expected<>} 单子操作的细节,参见介绍单子操作的章节及其针对 expected 对象的小节。
+
+\mySamllsection{不支持的操作}
+
+有一些操作虽可能被期待,但并不支持:
+
+\begin{itemize}
+\item
+不支持 I/O。既没有输出运算符 \inlcpp{<<},也没有供 \inlcpp{std::format()} 或 \inlcpp{std::println()} 使用的格式化器:
+
+\begin{cpp}
+std::cout << exp;                      // ERROR
+std::println("exp: {}", exp);          // ERROR
+\end{cpp}
+
+我经常使用这样的辅助函数:
+
+\begin{cpp}
+template<typename ValT, typename ErrT>
+void print(const std::expected<ValT,ErrT>& exp)
+{
+  if (exp) std::println("[value: {}]", *exp);
+  else    std::println("[error: {}]", exp.error());
+}
+\end{cpp}
+
+\item
+不能对 expected 对象排序,因为不支持运算符 \inlcpp{<}、\inlcpp{<=}、\inlcpp{>} 和 \inlcpp{>=}。
+\end{itemize}
+
+\mySubsubsection{9.2.3}{特殊情况}
+
+预期值类型可以是 void。当值具有布尔特征时,这很有用。
+
+\inlcpp{std::expected<>} 和 \inlcpp{std::unexpected<>} 的特化会处理这种情况:你不能初始化或赋入预期值,所有访问预期值的函数都返回 void,并且不提供运算符 \inlcpp{->}。

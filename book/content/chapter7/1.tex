@@ -1,0 +1,217 @@
+% 原文标题: 7.1 Introduction to Deducing this
+
+到目前为止在 C++ 中,定义成员函数时,你是针对某个对象调用该函数的,而这个对象并不作为参数传入。这使得对调用成员函数所针对对象的处理非常特殊。
+
+例如,考虑一个处理两个 \inlcpp{MyType} 类型对象的函数 \inlcpp{process()}:
+
+\begin{itemize}
+\item
+作为一个独立函数,该函数可能声明如下:
+
+\begin{cpp}
+class MyType {
+  ...
+};
+
+void process(const MyType& x, const MyType& y)
+{
+  check{x};        // check the first object
+  check{y};        // check the second object
+  ...
+}
+\end{cpp}
+
+\item
+作为一个成员函数,该函数可能声明如下:
+
+\begin{cpp}
+class MyType {
+  ...
+  void process(const MyType& y) const {
+    check{*this}; // check the object for which we call the member function
+    check{y};     // check the second object
+    ...
+  }
+};
+\end{cpp}
+\end{itemize}
+
+作为成员函数,有几处是特殊的:
+
+\begin{itemize}
+\item
+要把第一个对象作为整体使用,必须使用 \inlcpp{*this}(按规则,\inlcpp{this} 是指向调用成员函数所针对对象的指针)。
+
+\item
+第一个对象(调用成员函数所针对的对象)没有名字。
+
+\item
+用于指定对象不被修改的 const 限定符,必须放在所有参数之后。
+\end{itemize}
+
+C++23 为成员函数引入了一种新语法,可以把调用成员函数所针对的对象作为参数传入。其语法如下:
+
+\begin{cpp}
+class MyType {
+  ...
+  void process(this const MyType& x, const MyType& y) {
+    check{x};           // check the object for which we call the member function
+    check{y};           // check the second object
+    ...
+  }
+};
+\end{cpp}
+
+注意 \inlcpp{process()} 声明中的第一个参数,它以关键字 \inlcpp{this} 开头。
+
+当你这样调用:
+
+\begin{cpp}
+MyType obj1, obj2;
+...
+obj1.process(obj2);
+\end{cpp}
+
+参数 \inlcpp{x} 指向 \inlcpp{obj1},就像 \inlcpp{y} 指向 \inlcpp{obj2} 一样。
+
+这种定义成员函数的新方式,并不意味着你可以用独立函数的写法来调用:
+
+\begin{cpp}
+process(obj, obj2); // ERROR: process() is a member function
+\end{cpp}
+
+这种为调用成员函数所针对的对象声明参数的新方式,称为显式对象参数声明。它要求对象参数必须是第一个参数,并且其声明以关键字 \inlcpp{this} 开头。
+
+注意,作为该特性的惯例,成员函数被调用所针对的对象参数通常命名为 \inlcpp{self}。因此,成员函数的新定义通常如下:
+
+\begin{cpp}
+class MyType {
+  ...
+  void process(this const MyType& self, const MyType& y) {
+    check{self};      // check the object for which we call the member function
+    check{y};         // check the second object
+    ...
+  }
+};
+\end{cpp}
+
+\mySamllsection{第一个示例}
+
+作为“将 this 推导为显式对象参数”的完整示例,先考虑下面这段仅使用传统成员函数声明方式的代码:
+
+\filename{lang/person0.hpp}
+
+\begin{cpp}
+#include <iostream>
+#include <string>
+
+class Person {
+ private:
+  std::string name;
+ public:
+  Person (const std::string& n)
+   : name{n} {
+  }
+  ...
+  friend std::ostream& operator<< (std::ostream& os, const Person& p) {
+    return os << '[' << p.name << ']';
+  }
+
+  void print () const {
+    std::cout << *this << '\n';      // delegate work to the output operator
+  }
+
+  void clear() {                     // clear the name
+    name = "";
+  }
+};
+\end{cpp}
+
+有了这个声明,代码可以这样使用一个 \inlcpp{Person} 并调用其成员函数(完整程序见 \inlcpp{lang/person0.cpp}):
+
+\begin{cpp}
+Person obj{"Kim"};
+obj.print();              // member function to print the Person
+obj.clear();              // member function to clear its name
+\end{cpp}
+
+在不改动这段代码的前提下,可以使用“将 this 推导为显式对象参数”的特性,以不同方式实现 \inlcpp{Person} 类:
+
+\filename{lang/person1.hpp}
+
+\begin{cpp}
+#include <iostream>
+#include <string>
+
+class Person {
+ private:
+  std::string name;
+ public:
+  Person (const std::string& n)
+   : name{n} {
+  }
+  ...
+  friend std::ostream& operator<< (std::ostream& os, const Person& p) {
+    return os << '[' << p.name << ']';
+  }
+
+  void print (this const Person& self) { // NOTE: explicit object parameter
+    std::cout << self << '\n'; // delegate work to the output operator
+  }
+
+  void clear(this Person& self) {        // NOTE: explicit object parameter
+    self.name = "";
+  }
+};
+\end{cpp}
+
+之前的调用被以不同方式解释。在这两个成员函数中,我们都把调用它所针对的对象,声明为关键字 \inlcpp{this} 之后的显式对象参数:
+
+\begin{cpp}
+class Person {
+  ...
+  void print (this const Person& self) {
+    ...
+  }
+
+  void clear(this Person& self) {
+    ...
+  }
+};
+\end{cpp}
+
+注意,\inlcpp{print()} 不再在参数之后带有 const 限定符;取而代之的是,\inlcpp{self} 被声明为 const 引用。由于 \inlcpp{clear()} 要修改 \inlcpp{Person},它把 \inlcpp{self} 定义为非 const 引用。
+
+在这两个成员函数内部,都必须使用 \inlcpp{self} 来处理调用成员函数所针对的 \inlcpp{Person}。首先,\inlcpp{self} 被传给 \inlcpp{std::cout} 进行打印:
+
+\begin{cpp}
+class Person {
+  ...
+  void print (this const Person& self) {
+    std::cout << self << '\n'; // delegate to output operator
+  }
+};
+\end{cpp}
+
+此外,必须使用 \inlcpp{self.name} 来修改 \inlcpp{Person} 的名字。直接使用 \inlcpp{name} 是不行的,因为 \inlcpp{self} 是处理调用成员函数所针对对象的唯一途径:
+
+\begin{cpp}
+class Person {
+  ...
+  void clear(this Person& self) {
+    self.name = "";         // OK
+    name = "";              // ERROR
+  }
+};
+\end{cpp}
+
+还要注意,在成员函数内部不能再使用 \inlcpp{this} 或 \inlcpp{*this}:
+
+\begin{cpp}
+class Person {
+  ...
+  void clear(this Person& self) {
+    this->name = "";         // ERROR
+  }
+};
+\end{cpp}

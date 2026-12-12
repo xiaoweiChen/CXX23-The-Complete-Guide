@@ -1,0 +1,241 @@
+% 原文标题: 9.1 Using std::expected<>
+
+\inlcpp{std::expected<>} 对象可以用在任何可以使用值类型的地方:局部/全局对象、实参/形参、成员、返回值。最典型的用途是作为返回值,返回“为何无法返回预期值”的信息。
+
+下面的程序演示了如何把 \inlcpp{std::expected<>} 用作返回类型:
+
+\filename{lib/expected.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <string>
+#include <expected>
+
+// convert string to int if possible or return error message:
+std::expected<int, std::string> asInt(const std::string& s)
+{
+  try {
+    return std::stoi(s);
+  }
+  catch (...) {
+    return std::unexpected{"cannot convert \"" + s + "\" to int"};
+  }
+}
+
+int main()
+{
+  for (auto s : {"42", " 077", "hello", "0x33"} ) {
+    // try to convert s to int and print the result if possible or errors message if not:
+    std::expected exp = asInt(s);
+    if (exp) {
+      std::cout << "convert '" << s << "' to int: " << *exp << "\n";
+    }
+    else {
+      std::cout << "ERROR: " << exp.error() << '\n';
+    }
+  }
+}
+\end{cpp}
+
+程序中有一个函数 \inlcpp{asInt()},用于把传入的字符串转换为整数:
+
+\begin{cpp}
+std::expected<int, std::string> asInt(const std::string& s)
+{
+  ...
+}
+\end{cpp}
+
+之所以使用 \inlcpp{std::expected<>} 作为返回类型,是因为转换可能失败。第一个模板参数指定在可以返回值时所用的预期值类型;第二个模板参数指定在无法返回值时所返回信息的类型。本例中,我们用 \inlcpp{std::string} 返回错误消息。因此 \inlcpp{asInt()} 要么返回一个 \inlcpp{int} 值,要么返回一个 \inlcpp{std::string} 类型的错误消息。
+
+在函数体内,转换通过调用 \inlcpp{std::stoi()} 完成,成功时产生一个 \inlcpp{int}。返回语句本质上是用一个预期值直接初始化该 expected 对象,类似下面的代码:
+
+\begin{cpp}
+std::expected<int, std::string> ret{42};
+\end{cpp}
+
+如果无法转换,\inlcpp{std::stoi()} 会抛出异常,该异常在函数内部被捕获,从而返回相应的错误消息。为得到这条错误消息,我们初始化一个相应类型 \inlcpp{std::unexpected<>} 的对象,并用它来初始化返回的 \inlcpp{std::expected<>} 对象:
+
+\begin{cpp}
+return std::unexpected{"cannot convert \"" + s + "\" to int"};
+\end{cpp}
+
+返回的 unexpected 对象用于初始化如下类型的返回值:
+
+\begin{cpp}
+std::expected<int, std::string> ret{std::unexpected{ ... }};
+return ret;
+\end{cpp}
+
+这里已经可以看出使用 expected 对象的一般模式:
+
+\begin{itemize}
+\item
+常规值直接传给构造函数或赋值运算符。
+
+\item
+关于“为什么没有预期值”的信息,需要特殊处理。
+\end{itemize}
+
+在 \inlcpp{asInt()} 内部,有几处可以采用不同的实现方式:
+
+\begin{itemize}
+\item
+也可以把 unexpected 值直接置入 expected 对象来返回它:
+
+\begin{cpp}
+return std::expected<int, std::string>{std::unexpect,
+                     "cannot convert \"" + s + "\" to int"};
+\end{cpp}
+
+注意,这调用的是显式构造函数,因此不能不显式指定类型就返回这些实参:
+
+\begin{cpp}
+return {std::unexpect, "cannot convert \"" + s + "\" to int"}; // ERROR
+\end{cpp}
+
+\item
+为避免异常的开销,你也可以手动检查传入的字符串是否以数字开头(前面可带可选的负号)。
+\end{itemize}
+
+在 \inlcpp{main()} 中,我们对不同的测试字符串调用 \inlcpp{asInt()}:
+
+\begin{cpp}
+for (auto s : {"42", " 077", "hello", "0x33"} ) {
+  // convert s to int and use the result if possible:
+  std::expected exp = asInt(s);
+  ...
+}
+\end{cpp}
+
+我们用每个返回的 \inlcpp{std::expected<>} 值初始化 \inlcpp{exp}。借助类模板参数推导,无需再次指定模板参数;它们从 \inlcpp{asInt()} 的返回类型推导得到。这里也可以使用 \inlcpp{auto},或完整写出 \inlcpp{exp} 的类型。
+
+访问值的 API 与 \inlcpp{std::optional<>} 完全相同:先判断是否有值(把对象作为布尔表达式求值),再通过“解引用”该 expected 对象来访问值:
+
+\begin{cpp}
+if (exp) {
+  std::cout << "convert '" << s << "' to int: " << *exp << "\n";
+}
+\end{cpp}
+
+运算符 \inlcpp{*} 返回预期值的引用。注意,只有在确定有值时才应调用运算符 \inlcpp{*};否则使用运算符 \inlcpp{*} 访问属于未定义行为。
+
+此外,你也可以:
+
+\begin{itemize}
+\item
+用 \inlcpp{exp.has_value()} 检查是否有值。
+
+\item
+用 \inlcpp{exp.value()} 访问值,但在无值时会抛出异常。
+
+\item
+用 \inlcpp{exp.value_or()},在对象无值时使用一个回退值。
+\end{itemize}
+
+如果 \inlcpp{exp} 没有值,可以调用成员函数 \inlcpp{error()} 访问 unexpected 值,它返回该 unexpected 值的引用。这个值的类型是错误类型(而不是 \inlcpp{std::unexpected()} 对象的类型)。本例中它是指向 \inlcpp{std::string} 的引用:
+
+\begin{cpp}
+std::expected exp = asInt(s);
+if (!exp) {
+  std::cout << "ERROR: " << exp.error() << '\n';
+}
+\end{cpp}
+
+与运算符 \inlcpp{*} 相对应,当 \inlcpp{exp} 持有预期值时调用 \inlcpp{error()} 属于未定义行为。
+
+程序的输出如下:
+
+\begin{shell}
+convert '42' to int: 42
+convert ' 077' to int: 77
+ERROR: cannot convert "hello" to int
+convert '0x33' to int: 0
+\end{shell}
+
+注意,对于字符串 "0x33",\inlcpp{asInt()} 得到 0,因为 \inlcpp{std::stoi()} 不会把该字符串解析为十六进制值。
+
+使用 \inlcpp{std::optional<>} 对象看起来会非常相似。唯一的区别似乎在于设置和访问 unexpected 值的方式。不过两种类型之间还有更多差异。最重要的差异是:默认构造的 \inlcpp{std::optional<>} 没有值,而默认构造的 \inlcpp{std::expected<>} 包含预期类型的一个默认构造值。
+
+\mySubsubsection{9.1.1}{std::expected<> 的更多细节}
+
+expected 对象总是持有一个值:要么是预期值,要么是意外值。因此它不可能为空。为此,expected 对象的大小足以容纳预期值或意外值,外加用于判断二者中存储的是哪一个的信息。因此,其大小是两种可能类型中的较大者,再加上一个标明存储对象种类的字节(外加可能的对齐开销)。
+
+为处理意外值,C++ 引入了辅助类型 \inlcpp{std::unexpected<>}。该类型只被 \inlcpp{std::expected} 的 API 使用。在内部,expected 对象直接持有意外值。因此,\inlcpp{std::expected} 类区分三种类型:
+
+\begin{itemize}
+\item
+(预期)值的类型。
+
+\item
+意外值的类型,称为错误类型。
+
+\item
+unexpected 类型,即错误类型的 \inlcpp{std::unexpected<>}。
+\end{itemize}
+
+对应的成员类型如下:
+
+\begin{cpp}
+std::expected<int, std::string> e1;          // int value or error message
+
+decltype(e1)::value_type                    // int
+decltype(e1)::error_type                    // std::string
+decltype(e1)::unexpected_type               // std::unexpected<std::string>
+\end{cpp}
+
+与 \inlcpp{std::optional}、\inlcpp{std::variant<>} 和 \inlcpp{std::any} 一样,expected 对象具有值语义。expected 对象的副本会在自己的内存中创建一个新的独立对象,其持有的预期值或意外值与源对象相等。它也支持移动语义。
+
+\mySamllsection{类型约束}
+
+预期类型和意外类型可以相同。例如:
+
+\begin{cpp}
+std::expected<std::string, std::string> e1;          // string value or error message
+std::expected<int, int> e2;                          // int value or error code
+\end{cpp}
+
+值类型也可以是 const,甚至可以是 void。引用类型不允许:
+
+\begin{cpp}
+std::expected<const int, std::string> e4;             // OK: const int value or error message
+std::expected<const int&, std::string> e5;            // ERROR: reference type not allowed
+\end{cpp}
+
+对于意外类型,不允许使用引用、原始数组、void、const 和函数:
+
+\begin{cpp}
+std::expected<int, const std::string> e6;              // ERROR: unexpected type cannot be const
+\end{cpp}
+
+\mySubsubsection{9.1.2}{std::optional<> 与 std::expected<> 的差异}
+
+看起来 expected 对象与 optional 值相同,唯一区别只是在没有值时信息更多。然而,差异不止于此:
+
+\begin{itemize}
+\item
+默认构造的 \inlcpp{std::optional<>} 没有值,而默认构造的 \inlcpp{std::expected<>} 包含预期类型的默认构造值。
+
+\item
+\inlcpp{std::expected<>} 对象没有顺序。虽然 \inlcpp{std::optional<>} 还支持运算符 \inlcpp{<}、\inlcpp{<=}、\inlcpp{>} 和 \inlcpp{>=},但 \inlcpp{std::expected<>} 对象只支持 \inlcpp{==} 和 \inlcpp{!=}。
+
+\item
+\inlcpp{std::expected<>} 对象没有预定义的哈希支持,因此不方便用于无序容器。
+
+\item
+没有提供 \inlcpp{reset()} 成员函数。
+
+\item
+没有提供辅助函数 \inlcpp{make_expected()}。
+
+\item
+除非 expected 对象用另一个 expected 对象初始化,否则无法使用类模板参数推导,因为始终必须显式指定至少一个类型:
+
+\begin{cpp}
+std::optional opt = getValue();          // OK
+std::expected exp = getValue();          // ERROR
+\end{cpp}
+
+\item
+expected 对象的值类型可以是 void,这对 optional 对象是不允许的。
+\end{itemize}

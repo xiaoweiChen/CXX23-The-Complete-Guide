@@ -1,0 +1,69 @@
+% 原文标题: 4.1 Debugging Output Format for Strings and Characters
+
+C++23 为字符串引入了一个新的格式说明符:\code{?} 强制调试输出,效果是把字符(序列)加上引号打印:
+
+\begin{itemize}
+\item
+字符序列用定界符括起来(字符用单引号,字符串用双引号)。
+
+\item
+特殊字符以转义形式写出。
+\end{itemize}
+
+例如:
+
+\filename{format/formatchars.cpp}
+
+\begin{cpp}
+#include <string>
+#include <print>
+
+int main()
+{
+  std::string s = "backslash: '\\'";    // some chars with single quote and newline
+  std::println("default:     {}", s);
+  std::println("{{:s}} :       {:s}", s);
+  std::println("{{:?}} :       {:?}", s);
+
+  std::println("{{:.4}} :      {:.4}", s);
+  std::println("{{:.4?}} :     {:.4?}", s);
+  std::println("{{:*^20?}} :   {:*^20?}", s);
+  std::println("{{:*^20.4?}} : {:*^20.4?}\n", s);
+
+  std::println("s[11] (single quote):");
+  std::println(" {{}} :        {}", s[11]);
+  std::println(" {{:?}} :      {:?}\n", s[11]);
+
+  std::println("s[12] (newline):");
+  std::println(" {{}} :        {}", s[12]);
+  std::println(" {{:?}} :      {:?}", s[12]);
+}
+\end{cpp}
+
+这个程序的输出如下:
+
+\begin{shell}
+default:     backslash: ’\’
+{:s} :       backslash: ’\’
+{:?} :       "backslash: ’\\’"
+{:.4} :      back
+{:.4?} :     "bac
+{:*^20?} :   *"backslash: ’\\’"**
+{:*^20.4?} : ********"bac********
+
+s[11] (single quote):
+  {} :       ’
+  {:?} :     ’\’’
+
+s[12] (newline):
+  {} :       \
+  {:?} :     ’\\’
+\end{shell}
+
+可以看到,对包含反斜杠字符的字符串字面量 \code{"backslash: ’\textbackslash’"} 使用 \code{?} 格式说明符时,字符串被双引号括起来,反斜杠字符被转义。同样,换行字符会显示为 \code{\textbackslash n}。
+
+对第 11 个字符(单引号)使用 \code{?} 格式说明符时,字符被单引号括起来,并对该字符本身做转义。
+
+对第 12 个字符(反斜杠字符)使用 \code{?} 格式说明符时,字符被单引号括起来,并再次对该字符做转义。
+
+注意,把 tuple、pair 或范围作为整体格式化时,默认就会使用调试输出。

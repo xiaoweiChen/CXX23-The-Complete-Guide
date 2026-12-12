@@ -1,0 +1,536 @@
+% 原文标题: 19.1 Using std::mdspan
+
+先看一些使用 mdspan 的入门示例。
+
+\mySubsubsection{19.1.1}{使用二维 std::mdspan}
+
+考虑下面的示例:
+
+\filename{mdspan/mdspan2d.cpp}
+
+\begin{cpp}
+#include <iostream>
+#include <array>
+#include <mdspan>
+
+int main()
+{
+  std::array arr{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+
+  // use arr as 3 rows of 4 values:
+  std::mdspan mds{arr.data(), 3, 4};
+
+  // print the 2-dimensional mdspan:
+  for (std::size_t i = 0; i != mds.extent(0); ++i) {
+    for (std::size_t j = 0; j != mds.extent(1); ++j) {
+      std::cout << mds[i, j] << ' ';
+    }
+    std::cout << '\n';
+  }
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+1 2 3 4
+5 6 7 8
+9 10 11 12
+\end{shell}
+
+下面逐步讲解这个示例。
+
+\mySamllsection{声明二维 std::mdspan}
+
+我们首先用存储在连续内存中的若干元素初始化 mdspan。元素为何以及如何进入这块内存并不重要;mdspan 所需的只是一个数据句柄(data handle),默认情况下是指向第一个元素的指针。
+
+这里传入的是一个 \inlcpp{std::array<>} 的数据指针:
+
+\begin{cpp}
+std::array arr{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+...
+std::mdspan mds{arr.data(), 3, 4};
+\end{cpp}
+
+也可以使用裸数组或 vector 的内部数组。例如:
+
+\begin{cpp}
+int raw[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+...
+std::mdspan mds{raw, 3, 4};
+\end{cpp}
+
+通过使用访问器,只要数据源能够为每个元素处理偏移,也可以映射到其他种类的数据源。
+
+声明 mdspan 时要指定维度数(秩)和元素类型。mdspan 的元素类型必须是非抽象对象类型(不允许引用,也不允许多态),也不允许是数组类型。例如:
+
+\begin{cpp}
+std::vector<std::chrono::seconds> secs{1s, 2s, 3s, 4s, 5s, 6s, 7s, 8s,
+                                       9s, 10s, 11s, 12s};
+...
+std::mdspan mds{secs.data(), 3, 4};
+\end{cpp}
+
+元素也可以声明为 \inlcpp{const},使其只读。
+
+这个 mdspan 具有动态 extents,意味着每个维度的大小都可能随时间变化(静态 extents 稍后讨论)。索引到底层数据的映射也可能改变。映射默认是按行的,即在底层数据中先有第一行的所有列,然后是第二行的列,依此类推。不同的标准布局支持其他典型映射。
+
+\mySamllsection{遍历 std::mdspan 的元素}
+
+对于 mdspan 的所有维度,都定义了用于获取大小的 \inlcpp{extent()} 成员函数和用于访问子数组或元素的下标 \inlcpp{operator[]}。因此对于二维 mdspan,可以用下面的嵌套循环遍历:
+
+\begin{cpp}
+for (std::size_t i = 0; i < mds.extent(0); ++i) {
+  for (std::size_t j = 0; j < mds.extent(1); ++j) {
+    std::cout << mds[i, j] << ' ';
+  }
+  std::cout << '\n';
+}
+\end{cpp}
+
+\inlcpp{extent()} 成员函数以 \inlcpp{index_type} 值(默认是 \inlcpp{std::size_t})返回所传维度的大小。
+
+对于索引,也可以用 \inlcpp{int} 或 \inlcpp{auto}:
+
+\begin{cpp}
+for (int i = 0; i < mds.extent(0); ++i) {
+  for (int j = 0; j < mds.extent(1); ++j) {
+    std::cout << mds[i, j] << ' ';
+  }
+  std::cout << '\n';
+}
+\end{cpp}
+
+不过这通常会产生关于有符号与无符号整数比较的编译器警告。更好的替代做法是使用新的 \inlcpp{size_t} 后缀:
+
+\begin{cpp}
+for (auto i = 0uz; i != mds.extent(0); ++i) {
+  for (auto j = 0uz; j != mds.extent(1); ++j) {
+    std::cout << mds[i, j] << ' ';
+  }
+  std::cout << '\n';
+}
+\end{cpp}
+
+\mySamllsection{使用多维下标运算符}
+
+每个元素都使用新的多维下标运算符打印:
+
+\begin{cpp}
+std::array arr{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+...
+std::mdspan mds{arr.data(), 3, 4};
+
+for (std::size_t i = 0; i != mds.extent(0); ++i) {
+  for (std::size_t j = 0; j != mds.extent(1); ++j) {
+    ... mds[i, j] ...
+  }
+}
+\end{cpp}
+
+下标运算符只针对与维度数(秩)相匹配的索引个数定义。
+
+\inlcpp{std::format()} 或 \inlcpp{std::println()} 目前不支持 mdspan。
+
+\mySamllsection{生命周期问题}
+
+\inlcpp{std::mdspan} 是引用类型,通常用于访问并不由 mdspan 拥有的数据。当然,使用 mdspan 时该数据必须存在且访问必须有效。确保这一点是程序员的责任。你必须:
+
+\begin{itemize}
+\item
+确保底层数据足够。对于每个得到的一维偏移,底层数据源中都必须有对应的元素。使用无效的大小和索引会导致未定义行为。
+
+\item
+确保底层数据的生命周期足够长。
+\end{itemize}
+
+考虑下面的示例(\inlcpp{print2D()} 定义在 \code{mdspan/print2d.hpp} 中):
+
+\filename{mdspan/mdspanvec.cpp}
+
+\begin{cpp}
+#include <vector>
+#include <mdspan>
+#include "print2d.hpp"
+
+int main()
+{
+  std::vector vec{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+
+  // mdspan with rows of 3 values:
+  std::mdspan mds{vec.data(), vec.size() / 3, 3};
+  print2D(mds);
+
+  // add more elements:
+  // - reallocation invalidates the mdspan
+  vec.push_back(42);
+
+  // do NOT use the mdspan here without reinitialization
+
+  // reinitialize mdspan for new number of elements:
+  mds = std::mdspan{vec.data(), vec.size() / 3, 3};
+  print2D(mds);
+}
+\end{cpp}
+
+最初,mdspan 引用 vector \inlcpp{vec} 的内部数据。调用 \inlcpp{push_back()} 后,vector 重新分配了内部内存,因此如果不重新初始化,就不能再使用 mdspan \inlcpp{mds}。不重新初始化就使用会导致未定义行为,可能用到其他对象的内存,或导致程序异常终止。
+
+另一种导致未定义行为的方式是:没有为 mdspan 提供足够的底层数据(内存)。例如:
+
+\begin{cpp}
+std::vector vec{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+
+// mdspan using too many elements:
+std::mdspan mds{vec.data(), 4, 4};                // 需要 16 个元素 => 未定义行为
+print2D(mds);                                     // 运行时出错
+\end{cpp}
+
+为避免这类问题,可以向 mdspan 查询底层数据所需的大小:
+
+\begin{cpp}
+if (mds.mapping().required_span_size() > vec.size()) {
+  ... // 底层数据元素不足时的错误处理
+}
+\end{cpp}
+
+\mySubsubsection{19.1.2}{使用三维 std::mdspan}
+
+可以指定任意数量的维度。例如,考虑下面使用三维 mdspan 的程序:
+
+\filename{mdspan/mdspan3d.cpp}
+
+\begin{cpp}
+#include <array>
+#include <mdspan>
+#include "print3d.hpp"
+
+int main()
+{
+  std::array arr{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+                 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30};
+
+  // use parts of arr as three-dimensional array:
+  std::mdspan mds{arr.data()+4, 2, 3, 3};
+
+  // print the 3-dimensional mdspan:
+  print3D(mds);
+}
+\end{cpp}
+
+只需用三个大小初始化 \inlcpp{std::mdspan},就把所引用的数据(从数组 \inlcpp{arr} 的第五个元素开始)当作三维数组来操作。
+
+输出使用下面的辅助函数,它打印三维 mdspan 的所有元素:
+
+\filename{mdspan/print3d.hpp}
+
+\begin{cpp}
+#include <print>
+
+void print3D(const auto& mds)
+{
+  std::print("3D mdspan ({}*{}*{}):\n", mds.extent(0), mds.extent(1),
+                                        mds.extent(2));
+  for(std::size_t i = 0; i < mds.extent(0); ++i) {
+    std::print(" ");
+    for(std::size_t j = 0; j < mds.extent(1); ++j) {
+      for(std::size_t k = 0; k < mds.extent(2); ++k) {
+        std::print("{} ", mds[i, j, k]);
+      }
+      std::print("\n ");
+    }
+    std::print("\n");
+  }
+}
+\end{cpp}
+
+结果,程序输出如下:
+
+\begin{shell}
+3D mdspan (2*3*3):
+  5 6 7
+  8 9 10
+  11 12 13
+
+  14 15 16
+  17 18 19
+  20 21 22
+\end{shell}
+
+同样,可以使用任意多个维度(mdspan 甚至可以有 1 或 0 个维度)。
+
+\mySubsubsection{19.1.3}{使用 std::mdspan 进行写访问}
+
+一般来说,mdspan 同时提供读访问和写访问。为同时支持二者(并获得更好性能),下标运算符始终返回指向指定元素的引用。
+
+考虑下面的示例:
+
+\filename{mdspan/mdspanwrite.cpp}
+
+\begin{cpp}
+#include <print>
+#include <array>
+#include <mdspan>
+#include "print2d.hpp"
+
+int main()
+{
+  std::array<double, 10> arr{};
+
+  // mdspan with rows of 3 values:
+  std::mdspan mds{arr.data(), arr.size() / 3, 3};
+
+  // set values in the mdspan:
+  for (unsigned i=0; i < mds.extent(0); i++) {
+    for (unsigned j=0; j < mds.extent(1); j++) {
+      mds[i, j] = 100 * i + j * 0.1;
+    }
+  }
+
+  print2D(mds);                          // print the mdspan
+
+  std::println("array: {}", arr);        // print the referenced array
+}
+\end{cpp}
+
+程序输出如下:
+
+\begin{shell}
+mdspan of 3 rows:
+  0 0.1 0.2
+  100 100.1 100.2
+  200 200.1 200.2
+
+array: [0, 0.1, 0.2, 100, 100.1, 100.2, 200, 200.1, 200.2, 0]
+\end{shell}
+
+注意,所有标准布局映射都要求映射是“唯一的”,即底层数据的一个元素不能由两组不同的索引访问。有一个成员函数可以告知这一点:
+
+\begin{cpp}
+mds.is_unique()        // 对 C++23 的所有标准映射都返回 true
+\end{cpp}
+
+这一保证的好处是,你也可以以新值依赖于旧值的方式修改元素。例如,可以调用 \inlcpp{+=} 或 \inlcpp{*=},而不用担心某些元素被多次影响(细节见关于非法步长布局的章节)。
+
+\mySamllsection{std::mdspan 元素的只读访问}
+
+如果想禁用写访问,可以把元素声明为 \inlcpp{const}。不过,显式指定元素类型时,还必须指定第二个模板参数,即 extents 参数的类型:
+
+\begin{cpp}
+std::vector vec{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+
+std::mdspan<const int,
+            std::dextents<std::size_t, 2>> mdsc{vec.data(), 4, 3};
+
+std::cout << mdsc[2, 2] << '\n';           // 正确
+mdsc[2, 2] = 42;                           // 出错
+\end{cpp}
+
+另一种方式是让底层范围的元素为 const。例如:
+
+\begin{cpp}
+std::mdspan mdsc{std::as_const(vec).data(), 4, 3};
+\end{cpp}
+
+\mySubsubsection{19.1.4}{动态 extents 与静态 extents}
+
+声明 mdspan 时(与 \inlcpp{std::span} 一样),可以为每个维度指定静态大小/extent,也可以把每个维度的大小留空,以便在 mdspan 的生命周期内大小可以改变。
+
+\mySamllsection{使用带动态 extents 的 std::mdspan}
+
+如果以运行时参数的方式传入维度大小,mdspan 就具有动态 extents,意味着大小可以在 mdspan 生命周期内改变。
+
+当你不知道会操作多少元素,或元素数量可能变化时,这尤其有用。
+
+考虑下面的示例:
+
+\filename{mdspan/mdspandyn.cpp}
+
+\begin{cpp}
+#include <vector>
+#include <mdspan>
+#include "print2d.hpp"
+
+int main()
+{
+  std::vector coll{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+
+  // mdspan with rows of 3 values:
+  std::mdspan mds{coll.data(), coll.size() / 3, 3};
+  print2D(mds);
+
+  // add more elements:
+  // - reallocation invalidates the mdspan
+  coll.insert(coll.end(), {101, 102, 103, 104, 105, 106, 107, 108, 109});
+
+  // reinitialize mdspan for new number of elements:
+  mds = std::mdspan{coll.data(), coll.size() / 3, 3};
+  print2D(mds);
+}
+\end{cpp}
+
+我们把 \inlcpp{mds} 初始化为带动态 extent 的 mdspan,根据初始元素数量计算行数。之后,在加入新元素后(由于重新分配,这无论如何都会使 mdspan 失效),我们根据新的元素数量重新初始化 \inlcpp{mds}。
+
+输出(使用 \code{mdspan/print2d.hpp} 中的 \inlcpp{print2d()})如下:
+
+\begin{shell}
+mdspan of 4 rows:
+  1 2 3
+  4 5 6
+  7 8 9
+  10 11 12
+
+mdspan of 7 rows:
+  1 2 3
+  4 5 6
+  7 8 9
+  10 11 12
+  101 102 103
+  104 105 106
+  107 108 109
+\end{shell}
+
+\mySamllsection{使用带静态 extents 的 std::mdspan}
+
+如果以模板参数的方式传入维度大小,mdspan 就具有静态 extents。这种情况下,mdspan 对象不能改变 extents。
+
+这种方式的好处是,mdspan 对象不需要成员来保存实际大小。除了减小 mdspan 对象的体积,编译器还能更好地优化生成的代码,因为 mdspan 本质上只是一个裸指针。
+
+下面是一个静态 extents 的 mdspan 示例:
+
+\filename{mdspan/mdspanstatic.cpp}
+
+\begin{cpp}
+#include <vector>
+#include <mdspan>
+#include "print2d.hpp"
+
+int main()
+{
+  std::vector coll{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+
+  // mdspan with static extents of 4 rows of 3 values:
+  std::mdspan mds{coll.data(), std::extents<std::size_t, 4, 3>{}};
+  print2D(mds);
+
+  // add more elements:
+  // - reallocation invalidates the mdspan
+  coll.insert(coll.end(), {101, 102, 103, 104, 105, 106, 107, 108, 109});
+
+  // reinitialize mdspan for the reallocated memory:
+  mds = decltype(mds){coll.data()};
+  print2D(mds);
+}
+\end{cpp}
+
+我们用一个 extents 对象初始化 \inlcpp{mds},该对象的类型为 extent 4 和 3(首先必须把 \inlcpp{std::size_t} 作为索引类型传入):
+
+\begin{cpp}
+std::mdspan mds{coll.data(), std::extents<std::size_t, 4, 3>{}};
+\end{cpp}
+
+该声明等价于:
+
+\begin{cpp}
+std::mdspan<int, std::extents<std::size_t, 4, 3>> mds{coll.data()};
+\end{cpp}
+
+有了这个定义,extents 在 \inlcpp{mds} 的生命周期内不能改变。可以赋一个新地址,但被赋值的 mdspan 必须具有相同的元素类型和同样的静态 extents。赋不同类型将无法编译:
+
+\begin{cpp}
+std::mdspan<int, std::extents<std::size_t, 4, 3>> mds{coll.data()};
+...
+mds = decltype(mds){coll.data()};                                                  // 正确
+...
+mds = std::mdspan{coll.data(), 4, 3};                                              // 出错
+mds = std::mdspan<int, std::extents<std::size_t, 7, 3>>{coll.data()};              // 出错
+\end{cpp}
+
+不过,可以把静态 extents 的 mdspan 赋给动态 extents 的 mdspan:
+
+\begin{cpp}
+std::mdspan<int, std::extents<std::size_t, 4, 3>> mds{coll.data()};
+...
+std::mdspan mdsDyn{coll.data(), coll.size() / 3, 3};
+...
+mdsDyn = mds;                                                                      // 正确
+\end{cpp}
+
+定义 extents 的方式有很多,稍后会详细讨论。C++23 标准化之后,有人在 \url{https://wg21.link/p3029r1} 中提出了一个修复,以简化静态 extents mdspan 的声明,支持下面这种初始化方式:
+
+\begin{cpp}
+template<std::size_t Value>
+constexpr std::integral_constant<std::size_t, Value> IC;
+
+std::mdspan mds3(coll.data(), std::extents(IC<4>, IC<3>));
+\end{cpp}
+
+借助 \inlcpp{integral_constant<>}(一个用于编译期整数值的类型),可以为传入的值请求使用静态 extent。不过要注意,并非所有 C++23 编译器都(还)支持这个修复。
+
+\mySamllsection{使用混合 extents 的 std::mdspan}
+
+可以混合使用动态 extents 与静态 extents。考虑下面的示例:
+
+\filename{mdspan/mdspanmix.cpp}
+
+\begin{cpp}
+#include <vector>
+#include <mdspan>
+#include "print2d.hpp"
+
+int main()
+{
+  std::vector coll = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+
+  // define mdspan for dynamic number of rows of 3 values:
+  std::mdspan<int, std::extents<std::size_t, std::dynamic_extent,
+                                             3>> mds{coll.data(),
+                                                     coll.size()/3};
+
+  print2D(mds);
+
+  // append new elements to the collection:
+  coll.insert(coll.end(), {101, 102, 103, 104, 105, 106, 107, 108, 109});
+
+  // reinitialize the mdspan with the new number of rows:
+  mds = decltype(mds){coll.data(), coll.size()/3};
+  print2D(mds);
+}
+\end{cpp}
+
+我们把该 mdspan 声明为具有一个动态 extent(用底层数据大小除以 3 初始化)和一个静态 extent 3:
+
+\begin{cpp}
+std::mdspan<int, std::extents<std::size_t, std::dynamic_extent,
+                                             3>> mds{coll.data(),
+                                                       coll.size()/3};
+\end{cpp}
+
+行数可以改变,列数则固定。好处是省掉了一个大小成员,编译器仍能比两个动态 extent 更好地优化。另一个好处是,类型上一目了然:始终有三列组合在一起。
+
+程序输出如下:
+
+\begin{shell}
+mdspan of 4 rows:
+  1 2 3
+  4 5 6
+  7 8 9
+  10 11 12
+
+mdspan of 7 rows:
+  1 2 3
+  4 5 6
+  7 8 9
+  10 11 12
+  101 102 103
+  104 105 106
+  107 108 109
+\end{shell}
+
+同样,定义 extents 的方式有多种。再次使用 p3029r1 论文这一后期修复的新方式,声明可以简化为:
+
+\begin{cpp}
+template<std::size_t Value>
+constexpr std::integral_constant<std::size_t, Value> IC;
+...
+std::mdspan mds1(coll.data(), std::extents(coll.size()/3, IC<3>));
+\end{cpp}
